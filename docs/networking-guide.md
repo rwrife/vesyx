@@ -294,7 +294,8 @@ observations are listed as unsupported because their observed data is not
 sufficient to produce a narrow TCP rule. To bound memory in long-running
 groups, at most 10,000 observations are retained; the report records how many
 additional observations were omitted. The command never changes the manifest
-or relaxes policy automatically.
+or relaxes policy automatically. The `allowed` field records the policy
+decision, not whether an allowed connection reached a listening service.
 
 ### Change a running network
 
