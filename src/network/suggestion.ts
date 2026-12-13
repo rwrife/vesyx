@@ -1,4 +1,6 @@
+import fsp from "node:fs/promises";
 import net from "node:net";
+import path from "node:path";
 import type { FlowEvent } from "./backend.js";
 
 export interface NetworkSuggestion {
@@ -61,4 +63,18 @@ export function suggestNetworkRules(
     .sort((a, b) => a.source.localeCompare(b.source) || JSON.stringify(a.to).localeCompare(JSON.stringify(b.to)));
 
   return { version: 1, omittedObservations, observations, candidates, unsupported };
+}
+
+export async function writeNetworkSuggestion(
+  file: string,
+  events: readonly FlowEvent[],
+  omittedObservations = 0,
+): Promise<void> {
+  const target = path.resolve(file);
+  const report = suggestNetworkRules(events, omittedObservations);
+  await fsp.writeFile(target, `${JSON.stringify(report, null, 2)}\n`, {
+    encoding: "utf8",
+    flag: "wx",
+    mode: 0o600,
+  });
 }

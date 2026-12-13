@@ -1,4 +1,6 @@
+import fsp from "node:fs/promises";
 import net from "node:net";
+import path from "node:path";
 /** Build a review-only proposal; observed traffic never changes the policy. */
 export function suggestNetworkRules(events, omittedObservations = 0) {
     const observations = events.map(({ source, kind, target, allowed }) => ({
@@ -38,5 +40,14 @@ export function suggestNetworkRules(events, omittedObservations = 0) {
         .map(({ source, to, ports }) => ({ source, to, tcp: [...ports].sort((a, b) => a - b) }))
         .sort((a, b) => a.source.localeCompare(b.source) || JSON.stringify(a.to).localeCompare(JSON.stringify(b.to)));
     return { version: 1, omittedObservations, observations, candidates, unsupported };
+}
+export async function writeNetworkSuggestion(file, events, omittedObservations = 0) {
+    const target = path.resolve(file);
+    const report = suggestNetworkRules(events, omittedObservations);
+    await fsp.writeFile(target, `${JSON.stringify(report, null, 2)}\n`, {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+    });
 }
 //# sourceMappingURL=suggestion.js.map

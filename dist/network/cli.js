@@ -4,7 +4,7 @@ import { getTerminalSize, wirePtyToHost } from "../utils/tty.js";
 import { parseNetworkConfig, NetworkConfigError } from "./config.js";
 import { NetworkGroup } from "./group.js";
 import { NetworkPolicy } from "./policy.js";
-import { suggestNetworkRules } from "./suggestion.js";
+import { writeNetworkSuggestion } from "./suggestion.js";
 export const DEFAULT_NETWORK_FILE = "vesyx.network.json";
 const MAX_SUGGESTION_FLOWS = 10_000;
 export const NETWORK_HELP_TEXT = `Usage:
@@ -278,11 +278,7 @@ export async function runNetworkCli(argv) {
 }
 async function writeSuggestion(file, flows, omittedFlows, log) {
     const target = path.resolve(file);
-    await fsp.writeFile(target, `${JSON.stringify(suggestNetworkRules(flows, omittedFlows), null, 2)}\n`, {
-        encoding: "utf8",
-        flag: "wx",
-        mode: 0o600,
-    });
+    await writeNetworkSuggestion(target, flows, omittedFlows);
     log(`wrote review-only network suggestion to ${target}`);
 }
 //# sourceMappingURL=cli.js.map

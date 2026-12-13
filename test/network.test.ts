@@ -1,3 +1,5 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runNetworkCli } from "../src/network/cli.js";
@@ -8,6 +10,7 @@ import {
   NetworkPolicy,
   parseNetworkConfig,
   suggestNetworkRules,
+  writeNetworkSuggestion,
 } from "../src/network/index.js";
 import { parseNetworkArgs } from "../src/network/cli.js";
 
@@ -245,6 +248,26 @@ describe("network rule suggestions", () => {
       { source: "web", kind: "lookup", target: "api.example.com" },
       { source: "web", kind: "udp", target: "8.8.8.8:53" },
     ]);
+  });
+
+  it("writes the report without overwriting an existing file", async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "vesyx-network-suggestion-"));
+    const file = path.join(dir, "proposal.json");
+    try {
+      await writeNetworkSuggestion(file, []);
+      const report = JSON.parse(await fsp.readFile(file, "utf8"));
+      expect(report).toMatchObject({
+        version: 1,
+        omittedObservations: 0,
+        observations: [],
+        candidates: [],
+      });
+      await expect(writeNetworkSuggestion(file, [])).rejects.toMatchObject({
+        code: "EEXIST",
+      });
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
