@@ -276,6 +276,26 @@ Add `--verbose` to log allowed connections and lookups too. That helps when you
 are building an allowlist from scratch: start with `"egress": []`, run the
 workload, and add one rule per denial you actually need.
 
+To save a reviewable report and candidate TCP egress rules when the group
+stops, pass an explicit output path:
+
+```sh
+vesyx network up vesyx.network.json --suggest network-suggestion.json
+```
+
+The report includes observed connection and DNS decisions and groups candidate
+rules by source service and destination. It records destination hostnames and
+IP addresses, so treat the report as potentially sensitive. The file is
+created only if it does not already exist. Candidates are suggestions, not a
+replacement manifest: review them before editing policy. In particular, peer
+rules also require matching network connection and destination ingress rules;
+host candidates may require updating `hostServices`. DNS lookups and UDP
+observations are listed as unsupported because their observed data is not
+sufficient to produce a narrow TCP rule. To bound memory in long-running
+groups, at most 10,000 observations are retained; the report records how many
+additional observations were omitted. The command never changes the manifest
+or relaxes policy automatically.
+
 ### Change a running network
 
 Edit the manifest, `validate` it, then stop (`Ctrl+C`) and run `up` again. VMs

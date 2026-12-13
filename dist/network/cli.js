@@ -4,13 +4,17 @@ import { getTerminalSize, wirePtyToHost } from "../utils/tty.js";
 import { parseNetworkConfig, NetworkConfigError } from "./config.js";
 import { NetworkGroup } from "./group.js";
 import { NetworkPolicy } from "./policy.js";
+import { suggestNetworkRules } from "./suggestion.js";
 export const DEFAULT_NETWORK_FILE = "vesyx.network.json";
+const MAX_SUGGESTION_FLOWS = 10_000;
 export const NETWORK_HELP_TEXT = `Usage:
   vesyx network validate [file]           Validate a manifest and print the compiled topology
   vesyx network check [file] --from <svc|host> <target> --port <n>
                                            Explain whether a connection would be allowed
   vesyx network up [file] [--shell <svc>] [--verbose]
                                            Boot every service and enforce the manifest
+  vesyx network up [file] --suggest <file>
+                                           Write an observed-flow report and rule proposal on exit
 
 [file] defaults to ./${DEFAULT_NETWORK_FILE}
 
@@ -23,6 +27,7 @@ check targets (exactly one):
 up options:
   --shell <svc>    Open an interactive shell in <svc>; the group stops when it exits
   --verbose        Log every allowed connection/lookup (denials are always logged)
+  --suggest <file> Write a review-only report and proposed rules when the group stops
 
 See docs/networking-guide.md for manifest examples.
 `;
@@ -82,6 +87,9 @@ export function parseNetworkArgs(argv) {
             case "--verbose":
                 out.verbose = true;
                 break;
+            case "--suggest":
+                out.suggest = value();
+                break;
             default:
                 if (arg.startsWith("-"))
                     throw new Error(`Unknown network option: ${arg}`);
@@ -97,6 +105,9 @@ export function parseNetworkArgs(argv) {
     if (extra !== undefined)
         throw new Error(`Unexpected argument: ${extra}`);
     out.action = action;
+    if (out.suggest !== undefined && action !== "up") {
+        throw new Error("--suggest is only supported with network up.");
+    }
     if (file)
         out.file = file;
     return out;
@@ -190,12 +201,18 @@ export async function runNetworkCli(argv) {
     const log = (line) => {
         process.stderr.write(`${line}\n`);
     };
+    const flows = [];
+    let omittedFlows = 0;
     let group;
     try {
         group = await NetworkGroup.start(policy.config, {
             baseDir: path.dirname(file),
             log,
             onFlow: (f) => {
+                if (flows.length < MAX_SUGGESTION_FLOWS)
+                    flows.push(f);
+                else
+                    omittedFlows++;
                 if (!f.allowed || args.verbose) {
                     log(`[net] ${f.allowed ? "allow" : "DENY"} ${f.kind} ${f.source} -> ${f.target}: ${f.reason}`);
                 }
@@ -211,6 +228,7 @@ export async function runNetworkCli(argv) {
     };
     if (args.shell !== undefined) {
         log(`opening shell in ${args.shell} (exit to stop the group)`);
+        let exitCode;
         try {
             const { cols, rows } = getTerminalSize();
             const pty = await group.get(args.shell).session.spawnPty("/bin/sh", [], {
@@ -219,11 +237,21 @@ export async function runNetworkCli(argv) {
                 term: process.env.TERM || "xterm-256color",
                 env: policy.service(args.shell).env,
             });
-            return await wirePtyToHost(pty);
+            exitCode = await wirePtyToHost(pty);
         }
         finally {
             await stop();
         }
+        if (args.suggest) {
+            try {
+                await writeSuggestion(args.suggest, flows, omittedFlows, log);
+            }
+            catch (err) {
+                process.stderr.write(`vesyx network: failed to write suggestion: ${err.message}\n`);
+                return 1;
+            }
+        }
+        return exitCode;
     }
     log(`network up: ${policy.serviceNames.length} service(s). Press Ctrl+C to stop.`);
     await new Promise((resolve) => {
@@ -237,6 +265,24 @@ export async function runNetworkCli(argv) {
     });
     log("stopping...");
     await stop();
+    if (args.suggest) {
+        try {
+            await writeSuggestion(args.suggest, flows, omittedFlows, log);
+        }
+        catch (err) {
+            process.stderr.write(`vesyx network: failed to write suggestion: ${err.message}\n`);
+            return 1;
+        }
+    }
     return 0;
+}
+async function writeSuggestion(file, flows, omittedFlows, log) {
+    const target = path.resolve(file);
+    await fsp.writeFile(target, `${JSON.stringify(suggestNetworkRules(flows, omittedFlows), null, 2)}\n`, {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+    });
+    log(`wrote review-only network suggestion to ${target}`);
 }
 //# sourceMappingURL=cli.js.map
