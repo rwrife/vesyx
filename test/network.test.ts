@@ -1,3 +1,5 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runNetworkCli } from "../src/network/cli.js";
@@ -7,7 +9,10 @@ import {
   NetworkGroup,
   NetworkPolicy,
   parseNetworkConfig,
+  suggestNetworkRules,
+  writeNetworkSuggestion,
 } from "../src/network/index.js";
+import { parseNetworkArgs } from "../src/network/cli.js";
 
 const tiered = {
   version: 1,
@@ -209,6 +214,60 @@ describe("vesyx network CLI", () => {
     expect((await run(["check", example("allowlist"), "--from", "agent", "--to-dns", "evil.example.com", "--port", "443"])).code).toBe(1);
     expect((await run(["check", webDb, "--from", "web", "--port", "1"])).code).toBe(2);
     expect((await run(["validate", "/nonexistent/x.json"])).code).toBe(2);
+  });
+
+  it("accepts suggestion output only for network up", () => {
+    expect(parseNetworkArgs(["up", "--suggest", "proposal.json"])).toMatchObject({
+      action: "up",
+      suggest: "proposal.json",
+    });
+    expect(() => parseNetworkArgs(["validate", "--suggest", "proposal.json"]))
+      .toThrow("--suggest is only supported with network up");
+  });
+});
+
+describe("network rule suggestions", () => {
+  it("groups observed TCP flows into narrow candidates and flags unsupported observations", () => {
+    const report = suggestNetworkRules([
+      { source: "web", kind: "connect", target: "db:5432", allowed: false, reason: "denied" },
+      { source: "web", kind: "connect", target: "db:5432", allowed: true, reason: "allowed" },
+      { source: "web", kind: "connect", target: "host:11434", allowed: false, reason: "denied" },
+      { source: "web", kind: "connect", target: "8.8.8.8:443", allowed: false, reason: "denied" },
+      { source: "web", kind: "lookup", target: "api.example.com", allowed: false, reason: "denied" },
+      { source: "web", kind: "udp", target: "8.8.8.8:53", allowed: false, reason: "unsupported" },
+    ], 2);
+
+    expect(report.omittedObservations).toBe(2);
+    expect(report.candidates).toEqual([
+      { source: "web", to: { cidr: "8.8.8.8/32" }, tcp: [443] },
+      { source: "web", to: { host: true }, tcp: [11434] },
+      { source: "web", to: { service: "db" }, tcp: [5432] },
+    ]);
+    expect(report.observations).toHaveLength(6);
+    expect(report.unsupported).toEqual([
+      { source: "web", kind: "lookup", target: "api.example.com" },
+      { source: "web", kind: "udp", target: "8.8.8.8:53" },
+    ]);
+  });
+
+  it("writes the report without overwriting an existing file", async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "vesyx-network-suggestion-"));
+    const file = path.join(dir, "proposal.json");
+    try {
+      await writeNetworkSuggestion(file, []);
+      const report = JSON.parse(await fsp.readFile(file, "utf8"));
+      expect(report).toMatchObject({
+        version: 1,
+        omittedObservations: 0,
+        observations: [],
+        candidates: [],
+      });
+      await expect(writeNetworkSuggestion(file, [])).rejects.toMatchObject({
+        code: "EEXIST",
+      });
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

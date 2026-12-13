@@ -12,6 +12,7 @@ export interface FlowEvent {
   source: string;
   kind: "connect" | "lookup" | "udp";
   target: string;
+  /** Policy verdict only; it does not report whether an allowed connection succeeded. */
   allowed: boolean;
   reason: string;
 }
