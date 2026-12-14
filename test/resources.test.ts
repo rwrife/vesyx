@@ -1,3 +1,6 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   MAX_VM_CPUS,
@@ -66,6 +69,50 @@ describe("VM CPU & RAM resource parsing", () => {
     expect(() => parseCliArgs(["--memory"])).toThrow(/Missing size argument/);
     expect(() => parseCliArgs(["--cpus=99"])).toThrow(/Invalid CPU count/);
     expect(() => parseCliArgs(["--ram=16g"])).toThrow(/Invalid memory size/);
+  });
+
+  it("parses a positive /work write budget and rejects invalid or unsupported uses", () => {
+    expect(parseCliArgs(["--write-budget", "64m"]).writeBudgetBytes).toBe(64 * 1024 ** 2);
+    expect(parseCliArgs(["--write-budget=1.5g"]).writeBudgetBytes).toBe(1.5 * 1024 ** 3);
+    expect(parseCliArgs([]).writeBudgetBytes).toBeUndefined();
+    expect(() => parseCliArgs(["--write-budget", "0"])).toThrow(/Invalid --write-budget/);
+    expect(() => parseCliArgs(["--write-budget", "0.1b"])).toThrow(/whole number of bytes/);
+    expect(() => parseCliArgs(["--no-mount", "--write-budget", "64m"]))
+      .toThrow(/requires a mounted \/work/);
+    expect(() => parseCliArgs(["--write-budget", "64m", "network", "up"]))
+      .toThrow(/supported for shell runs, serve, and vm start only/);
+    expect(parseCliArgs(["serve", "--write-budget", "64m"]).writeBudgetBytes)
+      .toBe(64 * 1024 ** 2);
+    expect(parseCliArgs(["vm", "start", "--write-budget", "64m"]).writeBudgetBytes)
+      .toBe(64 * 1024 ** 2);
+    expect(() => parseCliArgs(["--write-budget", "64m", "mcp", "--standalone"]))
+      .toThrow(/supported for shell runs, serve, and vm start only/);
+  });
+
+  it("passes the write budget to the mounted overlay", async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "vesyx-write-budget-"));
+    try {
+      let received: SandboxOptions | undefined;
+      const code = await runCli(
+        ["--mount", dir, "--write-budget", "1k", "--", "echo", "hi"],
+        {
+          backend: {
+            async run(options) {
+              received = options;
+              const file = await options.fs!.create("/limited.bin", 0o644);
+              await expect(file.write!(0, new Uint8Array(1025))).rejects.toMatchObject({
+                code: "ENOSPC",
+              });
+              return 0;
+            },
+          },
+        },
+      );
+      expect(code).toBe(0);
+      expect(received?.fs?.maxUpperBytes).toBe(1024);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("forwards cpus and memoryMiB from runCli to the sandbox backend", async () => {

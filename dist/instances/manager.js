@@ -120,7 +120,9 @@ export async function runInstanceWorker(name) {
         const presets = resolvePresets(opts.presets);
         session = await startSessionWithPresets({
             distro: opts.distro, netMode: opts.netMode, cpus: opts.cpus, memoryMiB: opts.memoryMiB,
-            fs: opts.mount ? new OverlayFs(opts.workdir) : undefined,
+            fs: opts.mount
+                ? new OverlayFs(opts.workdir, { maxUpperBytes: opts.writeBudgetBytes })
+                : undefined,
             presets, env: opts.env, useCache: opts.useCache, rebuildCache: opts.rebuildCache,
         });
         for (const spec of opts.forwards)

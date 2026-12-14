@@ -262,7 +262,7 @@ export class OverlayFs implements Fs {
     if (bytes + additionalBytes > this.maxUpperBytes) {
       throw new FsError(
         "ENOSPC",
-        `OverlayFs memory limit (${this.maxUpperBytes} bytes) exceeded`,
+        `OverlayFs upper-layer limit (${this.maxUpperBytes} bytes) exceeded`,
       );
     }
   }

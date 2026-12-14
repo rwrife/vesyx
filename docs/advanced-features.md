@@ -41,7 +41,11 @@ Host (Node.js 24)                        Isolated Linux guest (unkernel / WebAss
 - **Only `/work` is committable.** Installed packages, `/tmp` and home-directory
   changes disappear when the VM stops.
 - **Overlay limit: 128 MiB.** Changed data in `/work` is capped at 128 MiB by
-  default (separate from VM RAM). Write large scratch files to `/tmp`.
+  default (separate from VM RAM). Set `--write-budget 64m` to lower the
+  per-session cap, or `--write-budget 1g` to raise it. This limits changed
+  `/work` data held by the in-memory Copy-on-Write overlay; it does not cap
+  writes elsewhere in the guest, total I/O, or the host filesystem. Write large
+  scratch files to `/tmp`.
 - **Conflict detection.** If a host file changes during the session, vesyx
   warns before committing.
 - **Safe commits.** Paths are validated against traversal and symlink escapes;
@@ -80,6 +84,7 @@ offline instead. For per-VM allowlists, see [section 8](#8-multi-vm-private-netw
 ```sh
 vesyx --distro debian              # Debian 13 (default: alpine)
 vesyx --cpus 4 --memory 3g         # 1–16 vCPUs (default 1), 64m–4g RAM (default 2048 MiB)
+vesyx --write-budget 64m -- npm test # cap changed /work data at 64 MiB
 vesyx setup --distro debian        # optional: pre-download an image for offline use
 ```
 
@@ -568,7 +573,7 @@ commit failures. `network check` returns `0` allow, `1` deny, `2` error.
 | `Non-interactive stdin; discarding changes.` | Expected in scripts; see [section 3](#3-scripting-ci-and-one-shot-commands) |
 | Network warning on every launch | Pass `--net`, `--net=local` or `--no-net`, or set `VESYX_NO_NET_WARNING=1` |
 | `exec format error` on a downloaded binary | The guest is Linux aarch64; use arm64 builds |
-| Writes in `/work` stop around 128 MiB | Overlay limit; put large scratch data in `/tmp` |
+| Writes in `/work` stop around 128 MiB | The default CoW overlay cap; lower or raise it with `--write-budget <size>`. This does not cap writes elsewhere in the guest. |
 | `vm stop` refuses | Pending changes: `vm commit`, or `vm stop <name> --discard` |
 | `vm attach` refused | Another client is attached, or the console already exited (use `vm exec`) |
 | Instance shows `unreachable` / `failed` | See `~/.vesyx/instances/<name>/supervisor.log`; then `vm rm` and start again |
