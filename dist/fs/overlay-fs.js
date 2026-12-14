@@ -171,7 +171,7 @@ export class OverlayFs {
             return;
         const { bytes } = this.measureUpper();
         if (bytes + additionalBytes > this.maxUpperBytes) {
-            throw new FsError("ENOSPC", `OverlayFs memory limit (${this.maxUpperBytes} bytes) exceeded`);
+            throw new FsError("ENOSPC", `OverlayFs upper-layer limit (${this.maxUpperBytes} bytes) exceeded`);
         }
     }
     /** Return live memory and entry statistics for the in-memory CoW layer. */

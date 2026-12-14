@@ -65,6 +65,7 @@ Options:
   --distro <name>        Guest Linux distro: alpine (default) | debian
   --cpus <n>             Virtual CPU cores: 1..16 (default: 1; alias: --cores)
   --memory <size>        Guest RAM: 64m..4g, e.g. 512m, 2g, 3072 (default: 2048 MiB; aliases: --mem, --ram)
+  --write-budget <size>  Maximum changed /work data in CoW memory, e.g. 64m, 1g (default: 128 MiB)
   --mount <path>         Host directory to mount at /work (default: current directory)
   --workdir <path>       Alias for --mount <path>
   --no-mount             Do not mount any host directory (full filesystem isolation)
@@ -94,6 +95,29 @@ function parseNetMode(val) {
         return val;
     }
     throw new Error(`Invalid --net value ${JSON.stringify(val)}. Expected "none", "local", or "full".`);
+}
+function parseWriteBudgetBytes(raw) {
+    const match = raw
+        .trim()
+        .toLowerCase()
+        .match(/^(\d+(?:\.\d+)?)\s*(b|k|kb|kib|m|mb|mib|g|gb|gib)?$/);
+    if (!match) {
+        throw new Error(`Invalid --write-budget size ${JSON.stringify(raw)}. Examples: 64m, 1g, 1048576.`);
+    }
+    const value = Number(match[1]);
+    const unit = match[2] ?? "b";
+    const multiplier = unit === "k" || unit === "kb" || unit === "kib"
+        ? 1024
+        : unit === "m" || unit === "mb" || unit === "mib"
+            ? 1024 ** 2
+            : unit === "g" || unit === "gb" || unit === "gib"
+                ? 1024 ** 3
+                : 1;
+    const bytes = value * multiplier;
+    if (!Number.isSafeInteger(bytes) || bytes < 1) {
+        throw new Error(`Invalid --write-budget size ${JSON.stringify(raw)}. Expected a positive whole number of bytes.`);
+    }
+    return bytes;
 }
 export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
     let explicitInstanceName = false;
@@ -330,6 +354,14 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
             opts.memoryMiB = parseMemoryMiB(val);
             continue;
         }
+        if (arg === "--write-budget" || arg.startsWith("--write-budget=")) {
+            const val = arg === "--write-budget" ? argv[++i] : arg.slice("--write-budget=".length);
+            if (!val) {
+                throw new Error("Missing size argument for --write-budget (e.g. 64m, 1g).");
+            }
+            opts.writeBudgetBytes = parseWriteBudgetBytes(val);
+            continue;
+        }
         if (arg === "--workdir" ||
             arg.startsWith("--workdir=") ||
             arg === "--mount" ||
@@ -452,6 +484,16 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
     if (!opts.mount && opts.explicitWorkdir) {
         throw new Error("Cannot combine --no-mount with --mount or --workdir.");
     }
+    if (opts.writeBudgetBytes !== undefined) {
+        if (!opts.mount) {
+            throw new Error("--write-budget requires a mounted /work directory; it cannot be used with --no-mount.");
+        }
+        if (opts.mode !== "shell" &&
+            opts.mode !== "serve" &&
+            !(opts.mode === "vm" && opts.vmAction === "start")) {
+            throw new Error("--write-budget is supported for shell runs, serve, and vm start only.");
+        }
+    }
     if ((opts.background || opts.instanceName) && opts.mode !== "shell" && opts.mode !== "vm") {
         throw new Error("--background and --name are supported only for shell VMs or vm start.");
     }
@@ -520,7 +562,9 @@ async function runServeMode(opts, workdir, presets) {
     const done = new Promise((resolve) => {
         resolveDone = resolve;
     });
-    const overlay = workdir ? new OverlayFs(workdir) : undefined;
+    const overlay = workdir
+        ? new OverlayFs(workdir, { maxUpperBytes: opts.writeBudgetBytes })
+        : undefined;
     const session = await startSessionWithPresets({
         distro: opts.distro,
         netMode: opts.netMode,
@@ -907,7 +951,9 @@ export async function runCli(argv, deps = {}) {
         }
     }
     // Standard interactive / command shell mode
-    const overlay = workdir ? new OverlayFs(workdir) : undefined;
+    const overlay = workdir
+        ? new OverlayFs(workdir, { maxUpperBytes: opts.writeBudgetBytes })
+        : undefined;
     const backend = deps.backend ?? new UnkernelBackend();
     const effectiveCommand = opts.command && opts.command.length > 0
         ? opts.command
