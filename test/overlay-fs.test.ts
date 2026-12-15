@@ -91,6 +91,41 @@ describe("OverlayFs", () => {
     expect(dec.decode(changes[0].content)).toBe("hello vesyx!\n");
   });
 
+  it("restores checkpoint changes into an isolated overlay and rejects host conflicts", async () => {
+    const source = new OverlayFs(hostDir);
+    const modified = await source.open("/hello.txt", {
+      read: true, write: true, truncate: true, append: false,
+    });
+    await modified.write!(0, enc.encode("checkpointed\n"));
+    await modified.close?.();
+    const added = await source.create("/draft.txt", 0o644);
+    await added.write!(0, enc.encode("draft\n"));
+    await added.close?.();
+    await source.remove("/nested/a.txt", false);
+    const checkpoint = await source.collectChanges();
+
+    const restored = new OverlayFs(hostDir);
+    await restored.restoreChanges(checkpoint);
+    expect(await restored.readText("/hello.txt")).toBe("checkpointed\n");
+    expect(await restored.readText("/draft.txt")).toBe("draft\n");
+    await expect(restored.getattr("/nested/a.txt")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fsp.readFile(path.join(hostDir, "hello.txt"), "utf8")).toBe("hello world\n");
+    await expect(fsp.stat(path.join(hostDir, "draft.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fsp.readFile(path.join(hostDir, "nested", "a.txt"), "utf8")).toBe("file A\n");
+
+    const constrained = new OverlayFs(hostDir, { maxUpperBytes: 4 });
+    const retained = await constrained.create("/retained.txt", 0o644);
+    await retained.write!(0, enc.encode("safe"));
+    await expect(constrained.restoreChanges(checkpoint)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(await constrained.readText("/retained.txt")).toBe("safe");
+
+    await fsp.writeFile(path.join(hostDir, "hello.txt"), "external edit\n");
+    const unchanged = new OverlayFs(hostDir);
+    await expect(unchanged.restoreChanges(checkpoint)).rejects.toThrow(/conflicts with host files/);
+    expect(await unchanged.collectChanges()).toEqual([]);
+    expect(await fsp.readFile(path.join(hostDir, "hello.txt"), "utf8")).toBe("external edit\n");
+  });
+
   it("handles truncate open flag on lower files without touching host disk", async () => {
     const overlay = new OverlayFs(hostDir);
 

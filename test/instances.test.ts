@@ -38,11 +38,15 @@ describe("managed VM arguments", () => {
     expect(parseCliArgs(["vm", "attach", "dev"]).instanceName).toBe("dev");
     expect(parseCliArgs(["vm", "exec", "dev", "--", "echo", "hi"]).command).toEqual(["echo", "hi"]);
     expect(parseCliArgs(["vm", "stop", "dev", "--discard"]).discard).toBe(true);
+    expect(parseCliArgs(["vm", "checkpoint", "create", "dev", "before"]).checkpointAction).toBe("create");
+    expect(parseCliArgs(["vm", "checkpoint", "list", "dev"]).vmAction).toBe("checkpoint");
+    expect(parseCliArgs(["vm", "checkpoint", "restore", "dev", "before"]).checkpointName).toBe("before");
     for (const args of [
       ["--name", "../escape"], ["--name", "UPPER"], ["serve", "-d"],
       ["vm", "unknown"], ["vm", "attach"], ["vm", "exec", "dev"],
       ["vm", "list", "extra"], ["vm", "stop", "dev", "--", "oops"],
       ["--discard"], ["-d", "--dry-run"], ["vm", "list", "--name", "dev"],
+      ["vm", "checkpoint", "create", "dev", "../escape"], ["vm", "checkpoint", "restore", "dev"],
     ]) expect(() => parseCliArgs(args)).toThrow();
   });
 });
@@ -158,8 +162,21 @@ describe("managed VM registry and real detached lifecycle", () => {
     expect(edit.stdout.trim()).toBe("test-runtime-value");
     await expect(fsp.stat(path.join(dir, "draft.txt"))).rejects.toThrow();
     expect((await cli("vm", "diff", "dev")).stdout).toContain("background");
+    await cli("vm", "checkpoint", "create", "dev", "before");
+    expect((await cli("vm", "checkpoint", "list", "dev")).stdout).toContain("before");
+    await cli("vm", "exec", "dev", "--", "/bin/sh", "-c", "echo later > later.txt; echo changed > draft.txt");
+    await cli("vm", "checkpoint", "restore", "dev", "before");
+    const restoredFileInfo = await cli("vm", "exec", "dev", "--", "/bin/sh", "-c", "wc -c < draft.txt; od -An -tx1 draft.txt");
+    expect(restoredFileInfo.stdout).toContain("11");
+    await expect(cli("vm", "exec", "dev", "--", "cat", "later.txt")).rejects.toThrow();
+    await expect(fsp.stat(path.join(dir, "draft.txt"))).rejects.toThrow();
+    await fsp.writeFile(path.join(dir, "draft.txt"), "host change\n");
+    await expect(cli("vm", "checkpoint", "restore", "dev", "before")).rejects.toThrow(/conflicts with host files/);
+    await fsp.rm(path.join(dir, "draft.txt"));
     await expect(cli("vm", "stop", "dev")).rejects.toThrow(/uncommitted/);
     expect((await readInstance("dev")).state).toBe("running");
+    await cli("vm", "checkpoint", "remove", "dev", "before");
+    expect((await cli("vm", "checkpoint", "list", "dev")).stdout).toContain("No checkpoints.");
     await cli("vm", "commit", "dev");
     expect(await fsp.readFile(path.join(dir, "draft.txt"), "utf8")).toBe("background\n");
     expect((await cli("vm", "logs", "dev")).stdout).toContain("value=reattach-ok");

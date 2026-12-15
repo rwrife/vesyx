@@ -275,6 +275,24 @@ export async function startControlServer(options) {
                     sendJson(res, 200, { ok: true });
                     return;
                 }
+                if (method === "POST" && (urlObj.pathname === "/__vesyx/checkpoint-create" ||
+                    urlObj.pathname === "/__vesyx/checkpoint-restore")) {
+                    if (!options.checkpoints) {
+                        sendJson(res, 400, { error: "Filesystem checkpoints are unavailable for this VM." });
+                        return;
+                    }
+                    const raw = await readRequestBody(req);
+                    const body = raw.byteLength ? JSON.parse(raw.toString("utf8")) : {};
+                    if (typeof body.name !== "string") {
+                        sendJson(res, 400, { error: "A checkpoint name is required." });
+                        return;
+                    }
+                    const result = urlObj.pathname.endsWith("/checkpoint-create")
+                        ? await options.checkpoints.create(body.name)
+                        : await options.checkpoints.restore(body.name);
+                    sendJson(res, 200, { ok: true, result });
+                    return;
+                }
                 if (method === "POST" && urlObj.pathname === "/__vesyx/exec") {
                     const raw = await readRequestBody(req);
                     const body = raw.byteLength

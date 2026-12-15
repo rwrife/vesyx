@@ -258,6 +258,10 @@ vesyx vm exec dev -- node --version   # run a separate command; returns its exit
 vesyx vm logs dev                     # replay the last 256 KiB of console output
 vesyx vm diff dev                     # JSON summary + unified diff of mounted changes
 vesyx vm commit dev                   # save mounted changes to the host
+vesyx vm checkpoint create dev before-refactor
+vesyx vm checkpoint list dev
+vesyx vm checkpoint restore dev before-refactor
+vesyx vm checkpoint remove dev before-refactor
 vesyx vm stop dev                     # refuses while changes are pending
 vesyx vm stop dev --discard           # stop and throw changes away
 vesyx vm rm dev                       # delete a stopped/failed record
@@ -276,7 +280,22 @@ networking, cache and `--forward` flags as a normal shell.
 - `vm exec` runs with the instance's launch environment, not variables you
   exported in the interactive shell.
 - **Running is not saved.** Stopping, a crash, logout or reboot loses guest RAM
-  and uncommitted changes. There is no snapshot or auto-restart.
+  and uncommitted changes. Checkpoints are the exception for mounted `/work`
+  changes: they persist until removed or the instance is removed.
+- Checkpoints capture only the current diff in the VM's `/work` overlay: added,
+  modified and deleted files, directories, symlink targets and modes. They do
+  not capture unchanged host files, guest changes outside `/work`, processes,
+  RAM, open files, network connections or VM configuration. Creation and
+  restore require a mounted `/work`.
+- A checkpoint stores changed file contents and their original file contents
+  for conflict detection, so storage grows with the changed data (and JSON/base64
+  overhead). Checkpoint files are stored under the VM's owner-only instance
+  directory without encryption; files may contain secrets. `vm rm` removes
+  checkpoints. Restore is available only while that VM is running; a checkpoint
+  does not restart a stopped or crashed VM.
+- Restore replaces the VM's in-memory `/work` diff only. It never writes host
+  files. It refuses to restore if a captured host path no longer matches its
+  recorded baseline; use `vm diff` and resolve the host change before retrying.
 - Records live in `~/.vesyx/instances/<name>/` (override with
   `VESYX_INSTANCE_DIR`), with owner-only permissions. Console replay is kept in
   memory only but may contain secrets shown on screen.

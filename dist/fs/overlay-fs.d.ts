@@ -22,7 +22,7 @@ export interface FsChange {
     /** Previous entry type when a path changed type (e.g. file -> dir) */
     previousEntryKind?: FsFileType;
 }
-export type OverlayEventType = "create" | "write" | "truncate" | "setattr" | "mkdir" | "symlink" | "remove" | "rename" | "reset" | "discard" | "commit" | "switch-workdir";
+export type OverlayEventType = "create" | "write" | "truncate" | "setattr" | "mkdir" | "symlink" | "remove" | "rename" | "reset" | "discard" | "commit" | "checkpoint-restore" | "switch-workdir";
 export interface OverlayChangeEvent {
     type: OverlayEventType;
     path: string;
@@ -110,6 +110,11 @@ export declare class OverlayFs implements Fs {
      * restoring the guest view to match the host directory without rebooting.
      */
     reset(): void;
+    /**
+     * Restore a saved /work change set into a fresh overlay after verifying that
+     * its recorded host baselines still match. This never writes to the host.
+     */
+    restoreChanges(changes: FsChange[]): Promise<void>;
     /**
      * Hot-swap the underlying read-only host directory backing this OverlayFs
      * and clear all in-memory overlay state. Used by desktop apps when the user
