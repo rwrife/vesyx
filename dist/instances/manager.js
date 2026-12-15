@@ -7,6 +7,7 @@ import { OverlayFs } from "../fs/overlay-fs.js";
 import { mergePresetConfigs, resolvePresets } from "../presets/index.js";
 import { resolveVesyxLauncherCommand } from "../setup/install.js";
 import { attachConsole, InstanceConsole } from "./console.js";
+import { createCheckpoint, listCheckpoints, removeCheckpoint, restoreCheckpoint, } from "./checkpoints.js";
 import { instanceDir, listInstances, pidAlive, publicInstance, readInstance, reserveInstance, writeInstance, } from "./registry.js";
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function instanceRequest(record, endpoint, body, timeout = 5000) {
@@ -141,6 +142,22 @@ export async function runInstanceWorker(name) {
         });
         server = await startControlServer({
             session, appName: `vm:${name}`, registerSession: false, console, execEnv: opts.env,
+            checkpoints: {
+                create: async (checkpointName) => {
+                    if (!session.fs)
+                        throw new Error("Filesystem checkpoints require a mounted /work directory.");
+                    const changes = await session.fs.collectChanges();
+                    return await createCheckpoint(name, checkpointName, changes);
+                },
+                restore: async (checkpointName) => {
+                    if (!session.fs)
+                        throw new Error("Filesystem checkpoints require a mounted /work directory.");
+                    const changes = await restoreCheckpoint(name, checkpointName);
+                    await session.fs.restoreChanges(changes);
+                    await session.dropGuestFsCache();
+                    return { name: checkpointName, changeCount: changes.length };
+                },
+            },
             beforeShutdown: async (discard) => {
                 const changes = session.fs ? await session.fs.collectChanges() : [];
                 if (changes.length && !discard) {
@@ -206,6 +223,27 @@ export async function runInstanceCommand(opts) {
         return 0;
     }
     const record = await readInstance(opts.instanceName);
+    if (action === "checkpoint") {
+        const checkpointAction = opts.checkpointAction;
+        if (checkpointAction === "list") {
+            const checkpoints = await listCheckpoints(record.name);
+            for (const checkpoint of checkpoints) {
+                process.stdout.write(`${checkpoint.name}\t${checkpoint.createdAt}\t${checkpoint.changeCount} change(s)\t${checkpoint.storageBytes} bytes\n`);
+            }
+            if (!checkpoints.length)
+                process.stdout.write("No checkpoints.\n");
+            return 0;
+        }
+        if (checkpointAction === "remove") {
+            await removeCheckpoint(record.name, opts.checkpointName);
+            return 0;
+        }
+        const result = await instanceRequest(record, `checkpoint-${checkpointAction}`, {
+            name: opts.checkpointName,
+        }, 300_000);
+        process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+        return 0;
+    }
     if (action === "status") {
         let live;
         let error;

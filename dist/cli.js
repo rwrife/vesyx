@@ -20,6 +20,7 @@ import { OverlayFs } from "./fs/overlay-fs.js";
 import { attachConsole } from "./instances/console.js";
 import { runInstanceCommand, runInstanceWorker, startInstance, } from "./instances/manager.js";
 import { validateInstanceName } from "./instances/registry.js";
+import { validateCheckpointName } from "./instances/checkpoints.js";
 import { runNetworkCli } from "./network/cli.js";
 import { formatPresetsList, mergePresetConfigs, resolvePresets, } from "./presets/index.js";
 import { clearLayerCache, defaultLayerCacheDir, formatBytes, formatLayerCacheList, listCachedLayers, } from "./presets/layer-cache.js";
@@ -36,6 +37,8 @@ export const HELP_TEXT = `Usage:
   vesyx vm status|attach|stop|rm <name>    Inspect, reconnect, stop or remove an instance
   vesyx vm exec <name> -- <command...>    Execute a command inside a running instance
   vesyx vm diff|commit|logs <name>        Review/save mounted changes or replay console output
+  vesyx vm checkpoint <create|list|restore|remove> <vm> [checkpoint]
+                                          Save, restore, list or remove /work checkpoints
   vesyx network <validate|check|up> [file] Run multiple VMs on managed private networks
                                            (see "vesyx network --help")
 
@@ -369,11 +372,29 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
                 opts.mode = "vm";
                 const action = argv[i + 1];
                 if (action && !action.startsWith("-")) {
-                    if (!["start", "list", "status", "attach", "stop", "rm", "exec", "diff", "commit", "logs"].includes(action)) {
+                    if (!["start", "list", "status", "attach", "stop", "rm", "exec", "diff", "commit", "logs", "checkpoint"].includes(action)) {
                         throw new Error(`Unknown vm action: ${action}`);
                     }
                     opts.vmAction = action;
                     i++;
+                }
+                if (opts.vmAction === "checkpoint") {
+                    const checkpointAction = argv[++i];
+                    if (!["create", "list", "restore", "remove"].includes(checkpointAction ?? "")) {
+                        throw new Error("Expected vm checkpoint create, list, restore or remove.");
+                    }
+                    opts.checkpointAction = checkpointAction;
+                    const name = argv[++i];
+                    if (!name)
+                        throw new Error(`Missing instance name for vm checkpoint ${checkpointAction}.`);
+                    opts.instanceName = validateInstanceName(name);
+                    if (checkpointAction !== "list") {
+                        const checkpointName = argv[++i];
+                        if (!checkpointName)
+                            throw new Error(`Missing checkpoint name for vm checkpoint ${checkpointAction}.`);
+                        opts.checkpointName = validateCheckpointName(checkpointName);
+                    }
+                    continue;
                 }
                 if (opts.vmAction !== "start" && opts.vmAction !== "list") {
                     const name = argv[++i];

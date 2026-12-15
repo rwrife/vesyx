@@ -395,6 +395,129 @@ export class OverlayFs {
         this.emit("reset", "/");
     }
     /**
+     * Restore a saved /work change set into a fresh overlay after verifying that
+     * its recorded host baselines still match. This never writes to the host.
+     */
+    async restoreChanges(changes) {
+        const conflicts = [];
+        for (const change of changes) {
+            const guestPath = normalizeGuestPath(change.guestPath);
+            if (change.path !== guestPath.slice(1) || guestPath === "/") {
+                throw new Error(`Invalid checkpoint path: ${JSON.stringify(change.path)}`);
+            }
+            const expectedKind = change.kind === "added"
+                ? undefined
+                : change.previousEntryKind ?? change.entryKind;
+            const current = await this.lowerAttr(guestPath);
+            if (expectedKind === undefined) {
+                if (current)
+                    conflicts.push(change.path);
+                continue;
+            }
+            if (!current || current.type !== expectedKind) {
+                conflicts.push(change.path);
+                continue;
+            }
+            if (change.originalMode !== undefined &&
+                ((current.mode ?? 0) & 0o777) !== (change.originalMode & 0o777)) {
+                conflicts.push(change.path);
+                continue;
+            }
+            if (expectedKind === "file" && change.originalContent !== undefined) {
+                const currentBytes = await this.readLowerFileBytes(guestPath);
+                if (!buffersEqual(currentBytes, change.originalContent))
+                    conflicts.push(change.path);
+            }
+            else if (expectedKind === "symlink" && change.originalSymlinkTarget !== undefined) {
+                if (!this.lower.readlink || await this.lower.readlink(guestPath) !== change.originalSymlinkTarget) {
+                    conflicts.push(change.path);
+                }
+            }
+        }
+        if (conflicts.length) {
+            throw new Error(`Checkpoint conflicts with host files: ${conflicts.join(", ")}`);
+        }
+        const restored = new OverlayFs(this.hostDir, {
+            lower: this.lower,
+            maxUpperBytes: this.maxUpperBytes,
+        });
+        const ordered = [...changes].sort((a, b) => {
+            const depth = (change) => change.guestPath.split("/").length;
+            return depth(a) - depth(b) || a.guestPath.localeCompare(b.guestPath);
+        });
+        const removals = [...changes]
+            .filter((change) => change.kind === "deleted" || change.previousEntryKind !== undefined)
+            .sort((a, b) => b.guestPath.split("/").length - a.guestPath.split("/").length);
+        for (const change of removals) {
+            const guestPath = normalizeGuestPath(change.guestPath);
+            const existing = await restored.tryGetattr(guestPath);
+            if (existing?.type === "dir" && change.entryKind !== "dir") {
+                restored.tombstones.add(guestPath);
+            }
+            else if (existing) {
+                await restored.remove(guestPath, existing.type === "dir");
+            }
+        }
+        for (const change of ordered) {
+            if (change.kind === "deleted")
+                continue;
+            const guestPath = normalizeGuestPath(change.guestPath);
+            if (change.entryKind === "dir") {
+                const existing = await restored.tryGetattr(guestPath);
+                if (!existing)
+                    await restored.mkdir(guestPath, change.mode ?? 0o755);
+                else if (change.mode !== undefined)
+                    await restored.setattr(guestPath, { mode: change.mode });
+            }
+            else if (change.entryKind === "symlink") {
+                if (change.symlinkTarget === undefined)
+                    throw new Error(`Checkpoint symlink target missing: ${change.path}`);
+                const existing = await restored.tryGetattr(guestPath);
+                if (existing)
+                    await restored.remove(guestPath, existing.type === "dir");
+                await restored.symlink(guestPath, change.symlinkTarget);
+            }
+            else {
+                if (change.content === undefined)
+                    throw new Error(`Checkpoint file content missing: ${change.path}`);
+                const existing = await restored.tryGetattr(guestPath);
+                const file = existing
+                    ? await restored.open(guestPath, { read: true, write: true, truncate: true, append: false })
+                    : await restored.create(guestPath, change.mode ?? 0o644);
+                try {
+                    let offset = 0;
+                    while (offset < change.content.byteLength) {
+                        const written = await file.write(offset, change.content.subarray(offset));
+                        if (!Number.isInteger(written) || written <= 0) {
+                            throw new Error(`Could not restore checkpoint file: ${change.path}`);
+                        }
+                        offset += written;
+                    }
+                    if (!file.setattr)
+                        throw new Error(`Could not set checkpoint file metadata: ${change.path}`);
+                    await file.setattr({
+                        size: change.content.byteLength,
+                        ...(change.mode !== undefined ? { mode: change.mode } : {}),
+                    });
+                }
+                finally {
+                    await file.close?.();
+                }
+            }
+        }
+        this.upper = restored.upper;
+        this.tombstones.clear();
+        for (const item of restored.tombstones)
+            this.tombstones.add(item);
+        this.opaqueDirs.clear();
+        for (const item of restored.opaqueDirs)
+            this.opaqueDirs.add(item);
+        this.baselineHashes.clear();
+        for (const [item, hash] of restored.baselineHashes)
+            this.baselineHashes.set(item, hash);
+        this.emit("checkpoint-restore", "/");
+    }
+    /**
      * Hot-swap the underlying read-only host directory backing this OverlayFs
      * and clear all in-memory overlay state. Used by desktop apps when the user
      * switches workspaces without rebooting the Linux VM.

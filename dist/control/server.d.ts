@@ -23,6 +23,10 @@ export interface ControlServerOptions {
         connect(socket: Duplex, head: Buffer): void;
         output(): string;
     };
+    checkpoints?: {
+        create(name: string): Promise<unknown>;
+        restore(name: string): Promise<unknown>;
+    };
 }
 export interface ControlServer {
     readonly port: number;
