@@ -38,11 +38,13 @@ describe("managed VM arguments", () => {
     expect(parseCliArgs(["vm", "attach", "dev"]).instanceName).toBe("dev");
     expect(parseCliArgs(["vm", "exec", "dev", "--", "echo", "hi"]).command).toEqual(["echo", "hi"]);
     expect(parseCliArgs(["vm", "stop", "dev", "--discard"]).discard).toBe(true);
+    expect(parseCliArgs(["vm", "commit", "dev", "--path", "a.txt", "--path=src"]).selectPaths).toEqual(["a.txt", "src"]);
     for (const args of [
       ["--name", "../escape"], ["--name", "UPPER"], ["serve", "-d"],
       ["vm", "unknown"], ["vm", "attach"], ["vm", "exec", "dev"],
       ["vm", "list", "extra"], ["vm", "stop", "dev", "--", "oops"],
       ["--discard"], ["-d", "--dry-run"], ["vm", "list", "--name", "dev"],
+      ["vm", "stop", "dev", "--path", "a.txt"], ["vm", "commit", "dev", "--path"],
     ]) expect(() => parseCliArgs(args)).toThrow();
   });
 });
@@ -160,8 +162,21 @@ describe("managed VM registry and real detached lifecycle", () => {
     expect((await cli("vm", "diff", "dev")).stdout).toContain("background");
     await expect(cli("vm", "stop", "dev")).rejects.toThrow(/uncommitted/);
     expect((await readInstance("dev")).state).toBe("running");
+    await cli("vm", "exec", "dev", "--", "/bin/sh", "-c", "echo kept > pending.txt");
+    const selectedDiff = JSON.parse((await cli("vm", "diff", "dev", "--path", "draft.txt")).stdout);
+    expect(selectedDiff.count).toBe(1);
+    expect(selectedDiff.diff).toContain("draft.txt");
+    expect(selectedDiff.diff).not.toContain("pending.txt");
+    await expect(cli("vm", "commit", "dev", "--path", "draft.txt", "--path", "missing.txt"))
+      .rejects.toThrow(/No pending changes match: missing.txt/);
+    await expect(fsp.stat(path.join(dir, "draft.txt"))).rejects.toThrow();
+    await cli("vm", "commit", "dev", "--path", "draft.txt");
+    expect(await fsp.readFile(path.join(dir, "draft.txt"), "utf8")).toBe("background\n");
+    await expect(fsp.stat(path.join(dir, "pending.txt"))).rejects.toThrow();
+    expect((await cli("vm", "diff", "dev")).stdout).toContain("pending.txt");
     await cli("vm", "commit", "dev");
     expect(await fsp.readFile(path.join(dir, "draft.txt"), "utf8")).toBe("background\n");
+    expect(await fsp.readFile(path.join(dir, "pending.txt"), "utf8")).toBe("kept\n");
     expect((await cli("vm", "logs", "dev")).stdout).toContain("value=reattach-ok");
     const generated = (await cli("vm", "start", "--no-mount", "--memory", "512m", "--", "/bin/sh", "-c", "exit 7")).stdout.trim();
     expect(generated).toMatch(/^vm-[a-f0-9]{12}$/);

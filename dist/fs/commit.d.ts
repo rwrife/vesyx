@@ -41,6 +41,16 @@ export declare function validateSymlinkTarget(hostDir: string, relPath: string, 
  * it into place. Applies POSIX permissions on macOS/Linux; skips chmod on Windows.
  */
 export declare function atomicWriteFile(targetPath: string, content: Uint8Array, mode?: number): Promise<void>;
+export declare class SelectionError extends Error {
+    readonly unmatched: string[];
+    constructor(unmatched: string[]);
+}
+/**
+ * Select pending changes by mount-relative path. A directory selects every
+ * pending change beneath it. Any selector that matches nothing is an error, so
+ * a typo can never be mistaken for a successful partial commit.
+ */
+export declare function selectChanges(changes: FsChange[], paths?: string[]): FsChange[];
 /**
  * Validate and apply approved changes from OverlayFs to the host directory.
  * All paths are validated up front before any host disk mutation occurs.

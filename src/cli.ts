@@ -90,6 +90,8 @@ export interface CliOptions {
   mode: CliMode;
   vmAction: VmAction;
   instanceName?: string;
+  /** Files or directories selected by "vm diff|commit --path" (repeatable). */
+  selectPaths?: string[];
   background: boolean;
   discard: boolean;
   appName?: string;
@@ -153,6 +155,7 @@ export const HELP_TEXT = `Usage:
   vesyx vm status|attach|stop|rm <name>    Inspect, reconnect, stop or remove an instance
   vesyx vm exec <name> -- <command...>    Execute a command inside a running instance
   vesyx vm diff|commit|logs <name>        Review/save mounted changes or replay console output
+  vesyx vm diff|commit <name> --path <p>  Review/save only selected files or directories
   vesyx network <validate|check|up> [file] Run multiple VMs on managed private networks
                                            (see "vesyx network --help")
 
@@ -173,6 +176,8 @@ Options:
   --name <name>          Name a managed VM (without -d, attach immediately)
   --discard              Explicitly discard pending changes when using "vm stop"
                          In "vm attach", press Ctrl+] to detach without stopping the VM
+  --path <path>          With "vm diff|commit", select a changed file or directory (repeatable);
+                         unmatched paths fail and nothing is written
   --preset <name>        Premade launch config with auto-installed tools (repeatable/comma-separated):
                          claude | codex | copilot | antigravity | opencode | powershell | node | python | dev
   --list-presets         Print all available premade launch presets and exit
@@ -284,6 +289,12 @@ export function parseCliArgs(
     }
     if (arg === "--discard") {
       opts.discard = true;
+      continue;
+    }
+    if (arg === "--path" || arg.startsWith("--path=")) {
+      const value = arg === "--path" ? argv[++i] : arg.slice("--path=".length);
+      if (!value) throw new Error("Missing file or directory for --path.");
+      (opts.selectPaths ??= []).push(value);
       continue;
     }
     if (arg === "--name" || arg.startsWith("--name=")) {
@@ -626,6 +637,9 @@ export function parseCliArgs(
   }
   if (opts.discard && !(opts.mode === "vm" && opts.vmAction === "stop")) {
     throw new Error("--discard is only supported by vm stop.");
+  }
+  if (opts.selectPaths && !(opts.mode === "vm" && (opts.vmAction === "diff" || opts.vmAction === "commit"))) {
+    throw new Error("--path is only supported by vm diff and vm commit.");
   }
   if (opts.mode === "vm" && opts.vmAction === "exec" && !opts.command?.length) {
     throw new Error("vm exec requires a command after --.");

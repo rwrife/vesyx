@@ -1,6 +1,6 @@
 import readline from "node:readline";
 import pkg from "../../package.json" with { type: "json" };
-import { commitOverlay, ConflictError, SecurityError } from "../fs/commit.js";
+import { commitOverlay, ConflictError, SecurityError, SelectionError } from "../fs/commit.js";
 import { formatChangesDiff, formatSummary } from "../fs/diff.js";
 import { getAncestors, normalizeGuestPath } from "../utils/paths.js";
 import { readActiveSession } from "./session-file.js";
@@ -106,7 +106,7 @@ export const MCP_TOOLS = [
                 paths: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Optional subset of relative paths to commit (commits all if omitted)",
+                    description: "Optional files or directories to commit (directories include pending changes beneath them; unmatched paths fail without writing)",
                 },
                 force: {
                     type: "boolean",
@@ -395,7 +395,7 @@ export async function handleMcpMessage(session, req) {
                         });
                     }
                     catch (err) {
-                        if (err instanceof ConflictError || err instanceof SecurityError) {
+                        if (err instanceof ConflictError || err instanceof SecurityError || err instanceof SelectionError) {
                             return ok({
                                 isError: true,
                                 content: [{ type: "text", text: err.message }],

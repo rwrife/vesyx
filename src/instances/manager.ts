@@ -250,7 +250,14 @@ export async function runInstanceCommand(opts: CliOptions): Promise<number> {
     process.stdout.write(result.output);
     return 0;
   }
-  const result = await instanceRequest(record, action, action === "commit" ? {} : undefined);
+  if (action === "diff" && opts.selectPaths) {
+    const query = opts.selectPaths.map((p) => `select=${encodeURIComponent(p)}`).join("&");
+    const result = await instanceRequest(record, `diff?${query}`);
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return 0;
+  }
+  const result = await instanceRequest(record, action,
+    action === "commit" ? (opts.selectPaths ? { paths: opts.selectPaths } : {}) : undefined);
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return 0;
 }
