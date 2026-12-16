@@ -257,7 +257,9 @@ vesyx vm attach dev                   # reconnect; Ctrl+] detaches without stopp
 vesyx vm exec dev -- node --version   # run a separate command; returns its exit code
 vesyx vm logs dev                     # replay the last 256 KiB of console output
 vesyx vm diff dev                     # JSON summary + unified diff of mounted changes
+vesyx vm diff dev --path src          # review only changes under src/
 vesyx vm commit dev                   # save mounted changes to the host
+vesyx vm commit dev --path README.md --path src   # save only selected files/directories
 vesyx vm stop dev                     # refuses while changes are pending
 vesyx vm stop dev --discard           # stop and throw changes away
 vesyx vm rm dev                       # delete a stopped/failed record
@@ -275,6 +277,14 @@ networking, cache and `--forward` flags as a normal shell.
   `commit` and `stop` keep working; start a new instance for a new shell.
 - `vm exec` runs with the instance's launch environment, not variables you
   exported in the interactive shell.
+- `--path` selects whole files, directories, symlinks or deletions by the path
+  shown in `vm diff`; a directory selects every pending change beneath it.
+  Paths that match no pending change fail before anything is written, and
+  unselected changes stay pending in the VM. Selecting a file inside a path that
+  changed from a file to a directory also applies that parent replacement.
+  Commits still refuse host files that changed during the session. Selecting
+  individual text hunks, and the interactive review prompt, are not available
+  yet.
 - **Running is not saved.** Stopping, a crash, logout or reboot loses guest RAM
   and uncommitted changes. There is no snapshot or auto-restart.
 - Records live in `~/.vesyx/instances/<name>/` (override with

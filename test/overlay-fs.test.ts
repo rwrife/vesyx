@@ -2,7 +2,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { commitChanges, commitOverlay, ConflictError } from "../src/fs/commit.js";
+import { commitChanges, commitOverlay, ConflictError, SelectionError, selectChanges } from "../src/fs/commit.js";
 import { OverlayFs, type OverlayChangeEvent } from "../src/fs/overlay-fs.js";
 
 const enc = new TextEncoder();
@@ -425,5 +425,47 @@ describe("OverlayFs", () => {
     expect(await fsp.readFile(path.join(hostDir, "hello.txt"), "utf8")).toBe(
       "sandbox edit\n",
     );
+  });
+
+  it("selects directories strictly and leaves unselected changes pending", async () => {
+    const overlay = new OverlayFs(hostDir);
+    const write = async (p: string, text: string) => {
+      const f = await overlay.create(p, 0o644);
+      await f.write!(0, enc.encode(text));
+      await f.close?.();
+    };
+    await write("/nested/new.txt", "new\n");
+    await overlay.remove("/nested/sub/b.txt", false);
+    await overlay.remove("/nested/sub", true);
+    await write("/top.txt", "top\n");
+
+    await expect(commitOverlay(overlay, { paths: ["nested", "typo.txt"] }))
+      .rejects.toThrow(SelectionError);
+    await expect(fsp.stat(path.join(hostDir, "nested", "new.txt"))).rejects.toThrow();
+    expect(await fsp.readFile(path.join(hostDir, "nested", "sub", "b.txt"), "utf8")).toBe("file B\n");
+
+    const result = await commitOverlay(overlay, { paths: ["/work/nested/"] });
+    expect(result.committedPaths.sort()).toEqual(["nested/new.txt", "nested/sub", "nested/sub/b.txt"]);
+    expect(await fsp.readFile(path.join(hostDir, "nested", "new.txt"), "utf8")).toBe("new\n");
+    await expect(fsp.stat(path.join(hostDir, "nested", "sub"))).rejects.toThrow();
+    await expect(fsp.stat(path.join(hostDir, "top.txt"))).rejects.toThrow();
+    expect((await overlay.collectChanges()).map((c) => c.path)).toEqual(["top.txt"]);
+  });
+
+  it("includes a file-to-directory parent replacement when selecting its child", async () => {
+    const overlay = new OverlayFs(hostDir);
+    await overlay.remove("/hello.txt", false);
+    await overlay.mkdir("/hello.txt", 0o755);
+    const child = await overlay.create("/hello.txt/inner.txt", 0o644);
+    await child.write!(0, enc.encode("inner\n"));
+    await child.close?.();
+    await overlay.create("/other.txt", 0o644).then((f) => f.close?.());
+
+    const changes = await overlay.collectChanges();
+    expect(selectChanges(changes, ["hello.txt/inner.txt"]).map((c) => c.path))
+      .toEqual(["hello.txt", "hello.txt/inner.txt"]);
+    await commitOverlay(overlay, { paths: ["hello.txt/inner.txt"] });
+    expect(await fsp.readFile(path.join(hostDir, "hello.txt", "inner.txt"), "utf8")).toBe("inner\n");
+    await expect(fsp.stat(path.join(hostDir, "other.txt"))).rejects.toThrow();
   });
 });

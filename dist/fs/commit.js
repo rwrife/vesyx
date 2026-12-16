@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { resolveHostPath } from "../utils/paths.js";
+import { normalizeGuestPath, resolveHostPath } from "../utils/paths.js";
 export class SecurityError extends Error {
     constructor(message) {
         super(message);
@@ -185,18 +185,54 @@ async function atomicWriteSymlink(targetPath, symlinkTarget) {
 function pathDepth(p) {
     return p.split("/").filter(Boolean).length;
 }
-function filterChangesByPaths(changes, paths) {
+export class SelectionError extends Error {
+    unmatched;
+    constructor(unmatched) {
+        super(`No pending changes match: ${unmatched.join(", ")}`);
+        this.name = "SelectionError";
+        this.unmatched = unmatched;
+    }
+}
+/**
+ * Select pending changes by mount-relative path. A directory selects every
+ * pending change beneath it. Any selector that matches nothing is an error, so
+ * a typo can never be mistaken for a successful partial commit.
+ */
+export function selectChanges(changes, paths) {
     if (!paths)
         return changes;
-    const wanted = new Set(paths.map((p) => p.replace(/^\/+/, "")));
-    return changes.filter((c) => wanted.has(c.path));
+    const selectors = paths.map((raw) => {
+        const normalized = normalizeGuestPath(String(raw).replace(/^\/work(?=\/|$)/, ""));
+        return { raw: String(raw), rel: normalized === "/" ? "" : normalized.slice(1) };
+    });
+    const unmatched = [];
+    const selected = new Set();
+    for (const { raw, rel } of selectors) {
+        const matches = changes.filter((c) => rel === "" || c.path === rel || c.path.startsWith(`${rel}/`));
+        if (!matches.length)
+            unmatched.push(raw);
+        for (const match of matches)
+            selected.add(match);
+    }
+    if (unmatched.length)
+        throw new SelectionError(unmatched);
+    // A child cannot be written until its file-to-directory parent replacement is.
+    for (const change of [...selected]) {
+        for (const candidate of changes) {
+            if (candidate.previousEntryKind !== undefined && candidate.entryKind === "dir" &&
+                change.path.startsWith(`${candidate.path}/`)) {
+                selected.add(candidate);
+            }
+        }
+    }
+    return changes.filter((c) => selected.has(c));
 }
 /**
  * Validate and apply approved changes from OverlayFs to the host directory.
  * All paths are validated up front before any host disk mutation occurs.
  */
 export async function commitChanges(hostDir, allChanges, options = {}) {
-    const changes = filterChangesByPaths(allChanges, options.paths);
+    const changes = selectChanges(allChanges, options.paths);
     const resolvedTargets = new Map();
     // Phase 1: Pre-validate every change before touching the host filesystem
     for (const change of changes) {
@@ -307,7 +343,7 @@ export async function commitChanges(hostDir, allChanges, options = {}) {
  */
 export async function commitOverlay(overlay, options = {}) {
     const allChanges = await overlay.collectChanges();
-    const selected = filterChangesByPaths(allChanges, options.paths);
+    const selected = selectChanges(allChanges, options.paths);
     if (selected.length === 0) {
         return { applied: 0, added: 0, modified: 0, deleted: 0, committedPaths: [] };
     }

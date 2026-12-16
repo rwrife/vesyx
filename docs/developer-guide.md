@@ -591,8 +591,8 @@ still requires checking the returned guest `exitCode`.
 | --- | --- |
 | `GET /__vesyx/status` | Distro, resources, network, workdir, overlay stats, forwards, change count |
 | `GET /__vesyx/changes` | `{ workdir, mounted, stats, conflicts, changes }`; entries include relative `path`, `kind`, `entryKind`, sizes, `binary` |
-| `GET /__vesyx/diff?path=notes.txt` | `{ summary, diff, count }`; omit `path` for all changes |
-| `POST /__vesyx/commit` | `{ "paths": ["notes.txt"] }` or `{}` for all; returns `{ ok, result }` |
+| `GET /__vesyx/diff?path=notes.txt` | `{ summary, diff, count }`; omit `path` for all changes. Repeat `select=<file-or-dir>` for strict selection; unmatched selectors return 400 |
+| `POST /__vesyx/commit` | `{ "paths": ["notes.txt", "src"] }` or `{}` for all; directories include pending changes beneath them; unmatched paths return 400 before any write; returns `{ ok, result }` |
 | `POST /__vesyx/discard` | `{ "path": "notes.txt" }` or `{}` to reset all; drops guest filesystem caches |
 | `GET /__vesyx/events` | Named SSE events `ready` and `fs-change`; refresh authoritative state on changes/reconnect |
 | `POST /__vesyx/exec` | `{ "cmd": "/bin/ls", "args": ["-la"], "cwd": "/work" }` or `{ "shell": "..." }` |

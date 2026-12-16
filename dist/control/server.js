@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import http from "node:http";
-import { commitOverlay, ConflictError, SecurityError } from "../fs/commit.js";
+import { commitOverlay, ConflictError, SecurityError, SelectionError, selectChanges } from "../fs/commit.js";
 import { formatChangesDiff, formatSummary, isBinaryBuffer } from "../fs/diff.js";
 import { pickHostFolder } from "../utils/dialog.js";
 import { handleMcpMessage } from "./mcp.js";
@@ -192,10 +192,23 @@ export async function startControlServer(options) {
                         return;
                     }
                     const targetPath = urlObj.searchParams.get("path");
+                    const selectors = urlObj.searchParams.getAll("select");
                     const allChanges = await session.fs.collectChanges();
-                    const filtered = targetPath
-                        ? allChanges.filter((c) => c.path === targetPath.replace(/^\/+/, ""))
-                        : allChanges;
+                    let filtered;
+                    try {
+                        filtered = selectors.length
+                            ? selectChanges(allChanges, selectors)
+                            : targetPath
+                                ? allChanges.filter((c) => c.path === targetPath.replace(/^\/+/, ""))
+                                : allChanges;
+                    }
+                    catch (err) {
+                        if (err instanceof SelectionError) {
+                            sendJson(res, 400, { error: "selection", message: err.message, unmatched: err.unmatched });
+                            return;
+                        }
+                        throw err;
+                    }
                     sendJson(res, 200, {
                         summary: formatSummary(filtered, { color: false }),
                         diff: formatChangesDiff(filtered, { color: false }),
@@ -248,6 +261,10 @@ export async function startControlServer(options) {
                                 error: "security",
                                 message: err.message,
                             });
+                            return;
+                        }
+                        if (err instanceof SelectionError) {
+                            sendJson(res, 400, { error: "selection", message: err.message, unmatched: err.unmatched });
                             return;
                         }
                         throw err;
