@@ -8,6 +8,15 @@ export interface FormatOptions {
  * the first 8 KiB contains a NUL byte or cannot be decoded as valid UTF-8.
  */
 export declare function isBinaryBuffer(bytes: Uint8Array): boolean;
+export interface DiffOp {
+    type: "equal" | "delete" | "insert";
+    line: string;
+}
+/**
+ * Compute line-level diff operations using LCS dynamic programming with a
+ * prefix/suffix trim optimization and fallback for very large files.
+ */
+export declare function diffLines(oldLines: string[], newLines: string[]): DiffOp[];
 /**
  * Format a unified diff between two text strings.
  */

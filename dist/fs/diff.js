@@ -52,7 +52,7 @@ function splitLines(text) {
  * Compute line-level diff operations using LCS dynamic programming with a
  * prefix/suffix trim optimization and fallback for very large files.
  */
-function diffLines(oldLines, newLines) {
+export function diffLines(oldLines, newLines) {
     let prefix = 0;
     const minLen = Math.min(oldLines.length, newLines.length);
     while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {

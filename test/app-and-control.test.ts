@@ -360,6 +360,43 @@ describe("Note Taker sandboxed app, Control API & MCP integration", () => {
       const afterCommit = (await afterCommitRes.json()) as { changes: unknown[] };
       expect(afterCommit.changes).toEqual([]);
 
+      // 9b. Review and commit a single text hunk of a host file edited in the VM
+      const welcomeHost = path.join(hostDir, "welcome.md");
+      const welcomeBefore = await fsp.readFile(welcomeHost, "utf8");
+      const hunkEdit = await fetch(`${base}/__vesyx/exec`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ shell: "printf 'top hunk\\n' | cat - welcome.md > w.tmp && printf 'bottom hunk\\n' >> w.tmp && mv w.tmp welcome.md" }),
+      });
+      expect(((await hunkEdit.json()) as { exitCode: number }).exitCode).toBe(0);
+      const hunksRes = await fetch(`${base}/__vesyx/hunks?path=welcome.md`, { headers: authHeaders });
+      const hunksPayload = (await hunksRes.json()) as { supported: boolean; hunks: Array<{ id: string; added: string[] }> };
+      expect(hunksPayload.supported).toBe(true);
+      expect(hunksPayload.hunks.map((h) => h.added)).toEqual([["top hunk\n"], ["bottom hunk\n"]]);
+      const staleRes = await fetch(`${base}/__vesyx/commit-hunks`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "welcome.md", hunks: ["000000000000"] }),
+      });
+      expect(staleRes.status).toBe(400);
+      expect(await fsp.readFile(welcomeHost, "utf8")).toBe(welcomeBefore);
+      const hunkCommitRes = await fetch(`${base}/__vesyx/commit-hunks`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "welcome.md", hunks: [hunksPayload.hunks[1].id] }),
+      });
+      expect(hunkCommitRes.status).toBe(200);
+      expect(await fsp.readFile(welcomeHost, "utf8")).toBe(`${welcomeBefore}bottom hunk\n`);
+      const leftRes = await fetch(`${base}/__vesyx/hunks?path=welcome.md`, { headers: authHeaders });
+      expect(((await leftRes.json()) as { hunks: unknown[] }).hunks).toHaveLength(1);
+      const resetHunk = await fetch(`${base}/__vesyx/discard`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "welcome.md" }),
+      });
+      expect(resetHunk.status).toBe(200);
+      await fsp.writeFile(welcomeHost, welcomeBefore);
+
       // 10. Delete welcome.md in VM, then discard/rollback via Control API
       const delRes = await fetch(`${base}/api/note?path=welcome.md`, {
         method: "DELETE",

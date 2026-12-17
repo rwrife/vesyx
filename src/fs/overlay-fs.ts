@@ -582,6 +582,16 @@ export class OverlayFs implements Fs {
     this.emit("commit", "/");
   }
 
+  /**
+   * Record new host bytes as the conflict baseline for a file after part of its
+   * change was committed. The sandbox copy stays in memory as the remaining diff.
+   */
+  markPartiallyCommitted(relOrGuestPath: string, hostBytes: Uint8Array): void {
+    const p = this.norm(relOrGuestPath);
+    this.baselineHashes.set(p, sha256Hex(hostBytes));
+    this.emit("commit", p);
+  }
+
   private pruneRedundantUpperDirs(startDir: string): void {
     let cur = startDir;
     while (cur !== "/") {
