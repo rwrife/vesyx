@@ -3,6 +3,7 @@ import http from "node:http";
 import type { Duplex } from "node:stream";
 import type { SandboxSession } from "../backend/session.js";
 import { commitOverlay, ConflictError, SecurityError } from "../fs/commit.js";
+import { commitOverlayHunks, HunkSelectionError, listHunks } from "../fs/hunks.js";
 import { formatChangesDiff, formatSummary, isBinaryBuffer } from "../fs/diff.js";
 import { pickHostFolder } from "../utils/dialog.js";
 import { handleMcpMessage, type JsonRpcRequest } from "./mcp.js";
@@ -323,6 +324,58 @@ export async function startControlServer(
           return;
         }
 
+        if (method === "GET" && urlObj.pathname === "/__vesyx/hunks") {
+          const target = (urlObj.searchParams.get("path") ?? "").replace(/^\/+/, "");
+          if (!session.fs || !target) {
+            sendJson(res, 400, { error: session.fs ? 'Missing required "path"' : "No host directory mounted (--no-mount)." });
+            return;
+          }
+          const change = (await session.fs.collectChanges()).find((c) => c.path === target);
+          if (!change) {
+            sendJson(res, 404, { error: "selection", message: `No pending change for ${target}.` });
+            return;
+          }
+          sendJson(res, 200, listHunks(change));
+          return;
+        }
+
+        if (method === "POST" && urlObj.pathname === "/__vesyx/commit-hunks") {
+          if (!session.fs) {
+            sendJson(res, 400, { error: "No host directory mounted (--no-mount)." });
+            return;
+          }
+          const raw = await readRequestBody(req);
+          const body = raw.byteLength
+            ? (JSON.parse(raw.toString("utf8")) as { path?: unknown; hunks?: unknown; force?: unknown })
+            : {};
+          if (typeof body.path !== "string" || !Array.isArray(body.hunks) ||
+              !body.hunks.every((h) => typeof h === "string")) {
+            sendJson(res, 400, { error: 'Expected { "path": string, "hunks": string[] }' });
+            return;
+          }
+          try {
+            const result = await commitOverlayHunks(session.fs, body.path, body.hunks as string[], {
+              force: body.force === true,
+            });
+            sendJson(res, 200, { ok: true, result });
+          } catch (err) {
+            if (err instanceof HunkSelectionError) {
+              sendJson(res, 400, { error: "selection", message: err.message, unmatched: err.unmatched });
+              return;
+            }
+            if (err instanceof ConflictError) {
+              sendJson(res, 409, { error: "conflict", message: err.message, conflicts: err.conflicts });
+              return;
+            }
+            if (err instanceof SecurityError) {
+              sendJson(res, 403, { error: "security", message: err.message });
+              return;
+            }
+            throw err;
+          }
+          return;
+        }
+
         if (method === "POST" && urlObj.pathname === "/__vesyx/discard") {
           if (!session.fs) {
             sendJson(res, 400, {
@@ -600,6 +653,8 @@ export async function startControlServer(
         "GET /__vesyx/diff",
         "GET /__vesyx/events",
         "POST /__vesyx/commit",
+        "GET /__vesyx/hunks",
+        "POST /__vesyx/commit-hunks",
         "POST /__vesyx/discard",
         "POST /__vesyx/exec",
       ],

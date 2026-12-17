@@ -127,6 +127,11 @@ export declare class OverlayFs implements Fs {
      * uncommitted changes remain intact in memory.
      */
     markCommitted(relOrGuestPaths: string[]): void;
+    /**
+     * Record new host bytes as the conflict baseline for a file after part of its
+     * change was committed. The sandbox copy stays in memory as the remaining diff.
+     */
+    markPartiallyCommitted(relOrGuestPath: string, hostBytes: Uint8Array): void;
     private pruneRedundantUpperDirs;
     /**
      * Detect files that changed externally on the host disk since the sandbox

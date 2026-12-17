@@ -57,7 +57,7 @@ function splitLines(text: string): string[] {
   return lines;
 }
 
-interface DiffOp {
+export interface DiffOp {
   type: "equal" | "delete" | "insert";
   line: string;
 }
@@ -66,7 +66,7 @@ interface DiffOp {
  * Compute line-level diff operations using LCS dynamic programming with a
  * prefix/suffix trim optimization and fallback for very large files.
  */
-function diffLines(oldLines: string[], newLines: string[]): DiffOp[] {
+export function diffLines(oldLines: string[], newLines: string[]): DiffOp[] {
   let prefix = 0;
   const minLen = Math.min(oldLines.length, newLines.length);
   while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {

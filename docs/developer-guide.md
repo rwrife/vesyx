@@ -593,6 +593,8 @@ still requires checking the returned guest `exitCode`.
 | `GET /__vesyx/changes` | `{ workdir, mounted, stats, conflicts, changes }`; entries include relative `path`, `kind`, `entryKind`, sizes, `binary` |
 | `GET /__vesyx/diff?path=notes.txt` | `{ summary, diff, count }`; omit `path` for all changes |
 | `POST /__vesyx/commit` | `{ "paths": ["notes.txt"] }` or `{}` for all; returns `{ ok, result }` |
+| `GET /__vesyx/hunks?path=notes.txt` | Text hunks of one modified file: `{ path, supported: true, hunks: [{ id, oldStart, newStart, removed, added }], modeChanged }`, or `{ supported: false, reason }` for added, deleted, binary, non-UTF-8, symlink or type-changed paths |
+| `POST /__vesyx/commit-hunks` | `{ "path": "notes.txt", "hunks": ["<id>"], "force": false }` writes the original file plus only those hunks to the host; unknown or stale ids return 400 before any write, host conflicts 409. Unselected hunks and any mode change stay pending |
 | `POST /__vesyx/discard` | `{ "path": "notes.txt" }` or `{}` to reset all; drops guest filesystem caches |
 | `GET /__vesyx/events` | Named SSE events `ready` and `fs-change`; refresh authoritative state on changes/reconnect |
 | `POST /__vesyx/exec` | `{ "cmd": "/bin/ls", "args": ["-la"], "cwd": "/work" }` or `{ "shell": "..." }` |
