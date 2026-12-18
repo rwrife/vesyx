@@ -3,6 +3,7 @@ import { NetStack } from "unkernel";
 import { parseMemoryMiB, SandboxSession } from "../backend/session.js";
 import { OverlayFs } from "../fs/overlay-fs.js";
 import { createManagedBackend } from "./backend.js";
+import { startupOrder } from "./config.js";
 import { NetworkPolicy } from "./policy.js";
 async function pipeLines(stream, prefix, log) {
     const decoder = new TextDecoder();
@@ -75,11 +76,12 @@ export class NetworkGroup {
                     forwards: [],
                 });
             }
-            for (const name of group.policy.serviceNames) {
+            for (const name of startupOrder(config.services).flat()) {
                 const svc = group.policy.service(name);
                 const running = group.services.get(name);
                 let proc;
                 if (svc.command) {
+                    log(`running ${name} command`);
                     proc = await running.session.spawnPipes("/bin/sh", ["-c", svc.command], {
                         env: svc.env,
                     });

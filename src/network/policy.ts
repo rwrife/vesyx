@@ -4,6 +4,7 @@ import {
   intToIp,
   ipToInt,
   parseCidr,
+  startupOrder,
   type EgressRule,
   type NetworkConfig,
   type ServiceDef,
@@ -383,6 +384,9 @@ export class NetworkPolicy {
           `  publish:  ${svc.publish.map((p) => `127.0.0.1:${p.hostPort || "auto"} -> ${p.guestPort}`).join(", ")}`,
         );
       }
+      if (svc.dependsOn?.length) {
+        lines.push(`  depends:  ${svc.dependsOn.join(", ")}`);
+      }
       const reachable: string[] = [];
       for (const other of this.serviceNames) {
         if (other === name || this.sharedNetworks(name, other).length === 0) {
@@ -403,6 +407,10 @@ export class NetworkPolicy {
           `  egress allowlist:  ${svc.access.egress.length ? svc.access.egress.map((r) => `${Object.entries(r.to).map(([k, v]) => (k === "host" ? "host" : `${k}:${v}`))[0]} tcp/${portList(r.tcp)}`).join("; ") : "(deny all)"}`,
         );
       }
+    }
+    const waves = startupOrder(this.config.services);
+    if (waves.length > 1) {
+      lines.push(`startup order: ${waves.map((w) => w.join(", ")).join(" -> ")}`);
     }
     return `${lines.join("\n")}\n`;
   }

@@ -7,6 +7,7 @@ import {
   NetworkGroup,
   NetworkPolicy,
   parseNetworkConfig,
+  startupOrder,
 } from "../src/network/index.js";
 
 const tiered = {
@@ -76,9 +77,33 @@ describe("network manifest parsing", () => {
       },
       /unknown service "ghost"/,
     ],
+    [{ version: 1, services: { a: { dependsOn: ["ghost"] } } }, /dependsOn\[0\]: unknown service "ghost"/],
+    [{ version: 1, services: { a: { dependsOn: ["a"] } } }, /cannot depend on itself/],
+    [{ version: 1, services: { a: { dependsOn: ["b", "b"] }, b: {} } }, /duplicate dependency/],
+    [{ version: 1, services: { a: { dependsOn: "b" }, b: {} } }, /expected an array/],
+    [
+      { version: 1, services: { a: { dependsOn: ["b"] }, b: { dependsOn: ["c"] }, c: { dependsOn: ["a"] } } },
+      /dependency cycle: a -> b -> c -> a/,
+    ],
   ])("rejects invalid manifest %#", (input, msg) => {
     expect(() => parseNetworkConfig(input)).toThrow(NetworkConfigError);
     expect(() => parseNetworkConfig(input)).toThrow(msg);
+  });
+
+  it("orders startup waves by dependencies", () => {
+    const cfg = parseNetworkConfig({
+      version: 1,
+      services: {
+        web: { dependsOn: ["api", "cache"] },
+        api: { dependsOn: ["db"] },
+        cache: {},
+        db: {},
+        worker: { dependsOn: ["db"] },
+      },
+    });
+    expect(startupOrder(cfg.services)).toEqual([["cache", "db"], ["api", "worker"], ["web"]]);
+    expect(new NetworkPolicy(cfg).describe()).toContain("startup order: cache, db -> api, worker -> web");
+    expect(startupOrder(parseNetworkConfig({ version: 1, services: { a: {}, b: {} } }).services)).toEqual([["a", "b"]]);
   });
 });
 
@@ -227,6 +252,7 @@ describe("live managed network group", () => {
         services: {
           web: {
             networks: ["backend"],
+            dependsOn: ["db"],
             memory: "256m",
             command:
               "printf '#!/bin/sh\\nprintf \"HTTP/1.0 200 OK\\\\r\\\\nContent-Length: 7\\\\r\\\\n\\\\r\\\\nweb-ok\\\\n\"\\n' > /tmp/http && chmod +x /tmp/http && exec nc -lk -p 8080 -e /tmp/http",
@@ -246,10 +272,14 @@ describe("live managed network group", () => {
         },
       });
       const flows: string[] = [];
+      const logs: string[] = [];
       const group = await NetworkGroup.start(cfg, {
+        log: (line) => logs.push(line),
         onFlow: (f) => flows.push(`${f.source}->${f.target}:${f.allowed}`),
       });
       try {
+        const commandOrder = logs.filter((l) => /^running \w+ command$/.test(l));
+        expect(commandOrder).toEqual(["running db command", "running web command"]);
         const web = group.get("web").session;
         const db = group.get("db").session;
         const intruder = group.get("intruder").session;

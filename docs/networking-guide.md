@@ -99,6 +99,7 @@ This is [`examples/networks/web-db.network.json`](../examples/networks/web-db.ne
   "services": {
     "web": {
       "networks": ["backend"],
+      "dependsOn": ["db"],
       "egress": "internet",
       "command": "…start the web server on 8080…",
       "publish": [{ "hostPort": 8080, "guestPort": 8080 }],
@@ -130,6 +131,8 @@ The result:
 - `db` has no internet, no host access, no external DNS (`egress: "none"`), and
   an empty egress allowlist.
 - `db` is never published, so the host has no listener for it.
+- `web` lists `db` in `dependsOn`, so `up` starts `db`'s command first. It does
+  not wait for `db` to be listening.
 - `web` may reach public internet addresses but not your LAN, host loopback or
   cloud metadata (`egress: "internet"`).
 
@@ -186,6 +189,7 @@ are rejected, so typos fail loudly.
 | `publish` | `[]` | `{ "hostPort", "guestPort" }`: listen on host `127.0.0.1:hostPort`. `hostPort: 0` picks a free port |
 | `access.ingress` | absent | When present, a complete allowlist of `{ "from": {"service": x} \| {"host": true}, "tcp": [...] }`. `[]` denies all inbound |
 | `access.egress` | absent | When present, a complete allowlist of `{ "to": {"service": x} \| {"host": true} \| {"cidr": "a.b.c.d/n"} \| {"dns": "exact.name"}, "tcp": [...] }`. `[]` denies all outbound |
+| `dependsOn` | `[]` | Services whose `command` must be started first. `up` starts commands in dependency order; `validate` prints the order and rejects unknown names and cycles (`a -> b -> a`). This orders **start only**: it does not wait for a dependency to be ready (listening) or restart it, so commands should retry their first connection |
 
 Names are lowercase letters, digits and `-`. `host`, `gateway`, `dns` and
 `vesyx` are reserved.

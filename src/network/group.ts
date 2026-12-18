@@ -4,7 +4,7 @@ import { parseMemoryMiB, SandboxSession } from "../backend/session.js";
 import type { PortForward } from "../backend/forward.js";
 import { OverlayFs } from "../fs/overlay-fs.js";
 import { createManagedBackend, type FlowEvent } from "./backend.js";
-import type { NetworkConfig } from "./config.js";
+import { startupOrder, type NetworkConfig } from "./config.js";
 import { NetworkPolicy } from "./policy.js";
 
 export interface NetworkGroupOptions {
@@ -103,11 +103,12 @@ export class NetworkGroup {
         });
       }
 
-      for (const name of group.policy.serviceNames) {
+      for (const name of startupOrder(config.services).flat()) {
         const svc = group.policy.service(name);
         const running = group.services.get(name)!;
         let proc: Subprocess | undefined;
         if (svc.command) {
+          log(`running ${name} command`);
           proc = await running.session.spawnPipes("/bin/sh", ["-c", svc.command], {
             env: svc.env,
           });

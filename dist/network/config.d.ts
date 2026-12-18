@@ -62,6 +62,8 @@ export interface ServiceDef {
     hostServices: number[];
     publish: PublishSpec[];
     access: AccessPolicy;
+    /** Services whose commands must be started before this service's command. */
+    dependsOn: string[];
 }
 export interface NetworkConfig {
     version: 1;
@@ -81,6 +83,12 @@ export interface Cidr {
 /** Parse an IPv4 CIDR such as "203.0.113.8/32" (a bare address means /32). */
 export declare function parseCidr(raw: string): Cidr;
 export declare function cidrContains(cidr: Cidr, ip: string): boolean;
+/**
+ * Group services into startup waves: every service starts after all of its
+ * `dependsOn` services. Throws on unknown dependencies or cycles, naming the
+ * cycle so it can be fixed.
+ */
+export declare function startupOrder(services: Record<string, Pick<ServiceDef, "dependsOn">>): string[][];
 /**
  * Parse and strictly validate a network manifest (`vesyx.network.json`).
  * Unknown fields, dangling references, and ambiguous rules are rejected

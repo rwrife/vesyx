@@ -64,6 +64,8 @@ export interface ServiceDef {
   hostServices: number[];
   publish: PublishSpec[];
   access: AccessPolicy;
+  /** Services whose commands must be started before this service's command. */
+  dependsOn: string[];
 }
 
 export interface NetworkConfig {
@@ -286,6 +288,7 @@ function parseService(
     "hostServices",
     "publish",
     "access",
+    "dependsOn",
   ]);
 
   const distro = v.distro ?? "alpine";
@@ -391,6 +394,16 @@ function parseService(
     });
   }
 
+  if (v.dependsOn !== undefined && !Array.isArray(v.dependsOn)) {
+    fail(`${path}.dependsOn`, "expected an array of service names");
+  }
+  const dependsOn = ((v.dependsOn as unknown[] | undefined) ?? []).map((d, i) =>
+    parseName(`${path}.dependsOn[${i}]`, d, "service"),
+  );
+  if (new Set(dependsOn).size !== dependsOn.length) {
+    fail(`${path}.dependsOn`, "duplicate dependency");
+  }
+
   return {
     distro,
     networks,
@@ -403,7 +416,48 @@ function parseService(
     hostServices,
     publish,
     access: parseAccess(`${path}.access`, v.access),
+    dependsOn,
   };
+}
+
+/**
+ * Group services into startup waves: every service starts after all of its
+ * `dependsOn` services. Throws on unknown dependencies or cycles, naming the
+ * cycle so it can be fixed.
+ */
+export function startupOrder(services: Record<string, Pick<ServiceDef, "dependsOn">>): string[][] {
+  const names = Object.keys(services);
+  for (const name of names) {
+    (services[name]!.dependsOn ?? []).forEach((dep, i) => {
+      if (!services[dep]) fail(`services.${name}.dependsOn[${i}]`, `unknown service ${JSON.stringify(dep)}`);
+      if (dep === name) fail(`services.${name}.dependsOn[${i}]`, "a service cannot depend on itself");
+    });
+  }
+  const state = new Map<string, "visiting" | "done">();
+  const stack: string[] = [];
+  const visit = (name: string): void => {
+    if (state.get(name) === "done") return;
+    if (state.get(name) === "visiting") {
+      const cycle = [...stack.slice(stack.indexOf(name)), name];
+      fail(`services.${cycle[0]}.dependsOn`, `dependency cycle: ${cycle.join(" -> ")}`);
+    }
+    state.set(name, "visiting");
+    stack.push(name);
+    for (const dep of services[name]!.dependsOn ?? []) visit(dep);
+    stack.pop();
+    state.set(name, "done");
+  };
+  names.forEach(visit);
+
+  const waves: string[][] = [];
+  const placed = new Set<string>();
+  while (placed.size < names.length) {
+    const wave = names.filter((n) => !placed.has(n) &&
+      (services[n]!.dependsOn ?? []).every((d) => placed.has(d)));
+    wave.forEach((n) => placed.add(n));
+    waves.push(wave);
+  }
+  return waves;
 }
 
 /**
@@ -547,6 +601,8 @@ export function parseNetworkConfig(input: unknown): NetworkConfig {
       hostPorts.set(pub.hostPort, name);
     }
   }
+
+  startupOrder(services);
 
   return { version: 1, networks, services };
 }
