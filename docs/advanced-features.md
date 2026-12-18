@@ -51,7 +51,16 @@ Host (Node.js 24)                        Isolated Linux guest (unkernel / WebAss
   Debian/glibc with `--distro debian`). Download arm64 builds of tools.
 
 On exit, vesyx prints the change summary (`+` added, `~` modified, `-` deleted)
-and asks `[y]es / [d]iff / [N]o`. Enter means no.
+and asks `[y]es / [r]eview each / [d]iff / [N]o`. Enter means no.
+
+`r` walks through each change: `y` keeps it, `n` (or Enter) skips it, `d`
+shows its diff, `q` cancels the review, and `h` splits an edited text file into
+hunks you accept one at a time. New, deleted, binary or non-UTF-8 files, symlinks
+and type changes can only be taken whole; asking for their hunks says why.
+Nothing is written until you confirm the final list. Then whole changes are
+committed first, followed by each partially accepted file; if a step fails,
+vesyx stops and says what was already written. Changes you skipped are
+discarded with the session.
 
 ## 2. Shell options
 
@@ -126,7 +135,7 @@ becomes vesyx's exit code.
 
 | Flag | Behavior on exit |
 | --- | --- |
-| *(none)*, interactive terminal | Summary, then `[y]es / [d]iff / [N]o` prompt |
+| *(none)*, interactive terminal | Summary, then `[y]es / [r]eview each / [d]iff / [N]o` prompt |
 | *(none)*, non-interactive stdin | Summary, then **discard** (`Non-interactive stdin; discarding changes.`) |
 | `--dry-run` | Summary and full unified diff; never writes |
 | `--auto-discard` | Exit immediately, discard silently |
