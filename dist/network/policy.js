@@ -1,5 +1,5 @@
 import net from "node:net";
-import { cidrContains, intToIp, ipToInt, parseCidr, } from "./config.js";
+import { cidrContains, intToIp, ipToInt, parseCidr, startupOrder, } from "./config.js";
 /** Managed per-service virtual addresses live here (never routed on the host). */
 export const SERVICE_SUBNET = "10.89.0.0/24";
 const SERVICE_BASE = ipToInt("10.89.0.0");
@@ -305,6 +305,9 @@ export class NetworkPolicy {
             if (svc.publish.length) {
                 lines.push(`  publish:  ${svc.publish.map((p) => `127.0.0.1:${p.hostPort || "auto"} -> ${p.guestPort}`).join(", ")}`);
             }
+            if (svc.dependsOn?.length) {
+                lines.push(`  depends:  ${svc.dependsOn.join(", ")}`);
+            }
             const reachable = [];
             for (const other of this.serviceNames) {
                 if (other === name || this.sharedNetworks(name, other).length === 0) {
@@ -319,6 +322,10 @@ export class NetworkPolicy {
             if (svc.access.egress) {
                 lines.push(`  egress allowlist:  ${svc.access.egress.length ? svc.access.egress.map((r) => `${Object.entries(r.to).map(([k, v]) => (k === "host" ? "host" : `${k}:${v}`))[0]} tcp/${portList(r.tcp)}`).join("; ") : "(deny all)"}`);
             }
+        }
+        const waves = startupOrder(this.config.services);
+        if (waves.length > 1) {
+            lines.push(`startup order: ${waves.map((w) => w.join(", ")).join(" -> ")}`);
         }
         return `${lines.join("\n")}\n`;
     }

@@ -2,7 +2,7 @@ import { type Subprocess } from "unkernel";
 import { SandboxSession } from "../backend/session.js";
 import type { PortForward } from "../backend/forward.js";
 import { type FlowEvent } from "./backend.js";
-import type { NetworkConfig } from "./config.js";
+import { type NetworkConfig } from "./config.js";
 import { NetworkPolicy } from "./policy.js";
 export interface NetworkGroupOptions {
     /** Base directory for relative `mount` paths. Default process.cwd(). */

@@ -37,6 +37,7 @@ export {
   NetworkPolicy,
   parseNetworkConfig,
   SERVICE_SUBNET,
+  startupOrder,
   type AccessPolicy,
   type ConnectionRule,
   type Decision,
