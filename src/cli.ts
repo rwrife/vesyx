@@ -33,6 +33,7 @@ import {
 } from "./fs/commit.js";
 import { formatChangesDiff, formatSummary } from "./fs/diff.js";
 import { OverlayFs, type FsChange } from "./fs/overlay-fs.js";
+import { applyReviewPlan, reviewChanges, type ReviewPlan } from "./fs/review.js";
 import { attachConsole } from "./instances/console.js";
 import {
   runInstanceCommand,
@@ -655,7 +656,7 @@ export function parseCliArgs(
 async function promptCommitDecision(
   workdir: string,
   changes: FsChange[],
-): Promise<boolean> {
+): Promise<boolean | ReviewPlan> {
   if (!process.stdin.isTTY) {
     process.stderr.write("Non-interactive stdin; discarding changes.\n");
     return false;
@@ -670,7 +671,7 @@ async function promptCommitDecision(
     while (true) {
       const answer = (
         await rl.question(
-          `\nApply changes to ${workdir}? [y]es / [d]iff / [N]o: `,
+          `\nApply changes to ${workdir}? [y]es / [r]eview each / [d]iff / [N]o: `,
         )
       )
         .trim()
@@ -682,12 +683,20 @@ async function promptCommitDecision(
       if (answer === "" || answer === "n" || answer === "no") {
         return false;
       }
+      if (answer === "r" || answer === "review") {
+        const plan = await reviewChanges(changes, {
+          ask: (q) => rl.question(q),
+          write: (t) => process.stdout.write(t),
+        });
+        if (plan) return plan;
+        continue;
+      }
       if (answer === "d" || answer === "diff") {
         const diffText = formatChangesDiff(changes);
         process.stdout.write(`\n${diffText}\n`);
         continue;
       }
-      process.stdout.write("Please answer [y]es, [d]iff, or [N]o.\n");
+      process.stdout.write("Please answer [y]es, [r]eview, [d]iff, or [N]o.\n");
     }
   } finally {
     rl.close();
@@ -1219,6 +1228,28 @@ export async function runCli(
   const shouldApply = await promptCommitDecision(workdir, changes);
   if (!shouldApply) {
     process.stdout.write("Discarded all changes.\n");
+    return exitCode;
+  }
+
+  if (shouldApply !== true) {
+    // Conflicts were already shown above; selecting a change is the user's go-ahead.
+    const outcome = await applyReviewPlan(overlay, shouldApply, { force: conflicts.length > 0 });
+    if (outcome.files) {
+      process.stdout.write(
+        `Committed ${outcome.files.applied} whole change${outcome.files.applied === 1 ? "" : "s"} to ${workdir}.\n`,
+      );
+    }
+    if (outcome.hunkFiles.length) {
+      process.stdout.write(`Committed selected hunks in: ${outcome.hunkFiles.join(", ")}.\n`);
+    }
+    if (outcome.failed) {
+      process.stderr.write(
+        `\nvesyx: stopped applying at ${outcome.failed.path}: ${outcome.failed.message}\n` +
+          "  Changes listed above as committed were written; everything else was discarded.\n",
+      );
+      return 1;
+    }
+    process.stdout.write("Unselected changes were discarded with the session.\n");
     return exitCode;
   }
 

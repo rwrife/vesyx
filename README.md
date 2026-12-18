@@ -77,10 +77,10 @@ Session changes:
   - README.md (deleted)
   + demo.txt (added)
 
-Apply changes to /Users/you/some/project? [y]es / [d]iff / [N]o:
+Apply changes to /Users/you/some/project? [y]es / [r]eview each / [d]iff / [N]o:
 ```
 
-Press `d` to see the diff, `y` to apply, or **Enter** to discard everything.
+Press `d` to see the diff, `y` to apply everything, `r` to pick changes one by one (and individual hunks of edited text files), or **Enter** to discard everything.
 
 > Without `--no-net`, the VM has full network access (internet, LAN and your
 > machine's local services) and vesyx prints a warning. Use `--net=local` for
@@ -99,7 +99,7 @@ export ANTHROPIC_API_KEY=sk-ant-...    # forwarded into the VM
 cd ~/projects/my-repo
 vesyx --preset claude --net           # first run installs Claude Code, then it's cached
 claude                                 # inside the VM, in /work
-exit                                   # review: [y]es / [d]iff / [N]o
+exit                                   # review: [y]es / [r]eview each / [d]iff / [N]o
 ```
 
 **OpenAI Codex**
