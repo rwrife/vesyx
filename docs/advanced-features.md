@@ -252,6 +252,7 @@ vesyx -d --name dev --preset node     # start detached (prints the name)
 vesyx vm start --no-mount             # detached with a generated vm-<id> name
 vesyx --name scratch                  # start managed and attach immediately
 vesyx vm list                         # name, state, distro, mount
+vesyx vm list --json                  # all VMs with resources, network, forwards, pending changes
 vesyx vm status dev                   # JSON: resources, network, forwards, pending changes
 vesyx vm attach dev                   # reconnect; Ctrl+] detaches without stopping
 vesyx vm exec dev -- node --version   # run a separate command; returns its exit code
@@ -271,6 +272,11 @@ networking, cache and `--forward` flags as a normal shell.
 - Names: 1–63 lowercase letters, digits, `_` or `-`, starting with a letter or
   digit. Names are never silently reused; `vm rm` frees them.
 - One console client at a time; a second `attach` is refused.
+- In `vm list --json`, `resources`, `network`, `forwards` and `pendingChanges`
+  are `null` when Vesyx could not read them (the VM is stopped, failed,
+  starting or `unreachable`). `pendingChanges` is also `null` for VMs without a
+  mount. `null` means unknown, not zero. Vesyx reports configured CPU and
+  memory limits, not live CPU or memory usage.
 - Exiting the guest shell ends the console, not the VM. `exec`, `diff`,
   `commit` and `stop` keep working; start a new instance for a new shell.
 - `vm exec` runs with the instance's launch environment, not variables you

@@ -92,6 +92,8 @@ export interface CliOptions {
   instanceName?: string;
   background: boolean;
   discard: boolean;
+  /** Machine-readable output for "vm list --json". */
+  json: boolean;
   appName?: string;
   appAction: AppAction;
   cacheAction: CacheAction;
@@ -149,7 +151,7 @@ export const HELP_TEXT = `Usage:
   vesyx serve [options]                   Run a warm sandbox with Local Control HTTP/MCP API
   vesyx mcp [options]                     Run Vesyx MCP server (auto-attaches or standalone)
   vesyx vm start [--name <name>] [options] Start a detached VM (generated name if omitted)
-  vesyx vm list                          List managed instances and states
+  vesyx vm list [--json]                 List managed instances and states
   vesyx vm status|attach|stop|rm <name>    Inspect, reconnect, stop or remove an instance
   vesyx vm exec <name> -- <command...>    Execute a command inside a running instance
   vesyx vm diff|commit|logs <name>        Review/save mounted changes or replay console output
@@ -227,6 +229,7 @@ export function parseCliArgs(
     vmAction: "list",
     background: false,
     discard: false,
+    json: false,
     appAction: "run",
     cacheAction: "list",
     distro: "alpine",
@@ -284,6 +287,10 @@ export function parseCliArgs(
     }
     if (arg === "--discard") {
       opts.discard = true;
+      continue;
+    }
+    if (arg === "--json") {
+      opts.json = true;
       continue;
     }
     if (arg === "--name" || arg.startsWith("--name=")) {
@@ -626,6 +633,9 @@ export function parseCliArgs(
   }
   if (opts.discard && !(opts.mode === "vm" && opts.vmAction === "stop")) {
     throw new Error("--discard is only supported by vm stop.");
+  }
+  if (opts.json && !(opts.mode === "vm" && opts.vmAction === "list")) {
+    throw new Error("--json is only supported by vm list.");
   }
   if (opts.mode === "vm" && opts.vmAction === "exec" && !opts.command?.length) {
     throw new Error("vm exec requires a command after --.");

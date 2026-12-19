@@ -7,7 +7,8 @@ import { OverlayFs } from "../fs/overlay-fs.js";
 import { mergePresetConfigs, resolvePresets } from "../presets/index.js";
 import { resolveVesyxLauncherCommand } from "../setup/install.js";
 import { attachConsole, InstanceConsole } from "./console.js";
-import { instanceDir, listInstances, pidAlive, publicInstance, readInstance, reserveInstance, writeInstance, } from "./registry.js";
+import { collectVmOverview } from "./overview.js";
+import { instanceDir, pidAlive, publicInstance, readInstance, reserveInstance, writeInstance, } from "./registry.js";
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function instanceRequest(record, endpoint, body, timeout = 5000) {
     if (record.state !== "running" || !record.url || !record.token) {
@@ -188,20 +189,15 @@ export async function runInstanceCommand(opts) {
         return 0;
     }
     if (action === "list") {
-        const records = await listInstances();
-        for (const record of records) {
-            let state = record.state;
-            if (state === "running") {
-                try {
-                    await instanceRequest(record, "status");
-                }
-                catch {
-                    state = "unreachable";
-                }
-            }
-            process.stdout.write(`${record.name}\t${state}\t${record.distro}\t${record.workdir ?? "(no mount)"}\n`);
+        const rows = await collectVmOverview((record) => instanceRequest(record, "status"));
+        if (opts.json) {
+            process.stdout.write(JSON.stringify(rows, null, 2) + "\n");
+            return 0;
         }
-        if (!records.length)
+        for (const row of rows) {
+            process.stdout.write(`${row.name}\t${row.state}\t${row.distro}\t${row.workdir ?? "(no mount)"}\n`);
+        }
+        if (!rows.length)
             process.stdout.write("No VM instances.\n");
         return 0;
     }
