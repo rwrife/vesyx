@@ -8,7 +8,10 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseCliArgs } from "../src/cli.js";
 import { InstanceConsole } from "../src/instances/console.js";
-import { instanceDir, listInstances, readInstance, reserveInstance } from "../src/instances/registry.js";
+import { collectVmOverview } from "../src/instances/overview.js";
+import {
+  instanceDir, listInstances, readInstance, reserveInstance, writeInstance, type InstanceRecord,
+} from "../src/instances/registry.js";
 
 const exec = promisify(execFile);
 const cliPath = path.resolve("dist/cli.js");
@@ -38,12 +41,79 @@ describe("managed VM arguments", () => {
     expect(parseCliArgs(["vm", "attach", "dev"]).instanceName).toBe("dev");
     expect(parseCliArgs(["vm", "exec", "dev", "--", "echo", "hi"]).command).toEqual(["echo", "hi"]);
     expect(parseCliArgs(["vm", "stop", "dev", "--discard"]).discard).toBe(true);
+    expect(parseCliArgs(["vm", "list", "--json"]).json).toBe(true);
     for (const args of [
       ["--name", "../escape"], ["--name", "UPPER"], ["serve", "-d"],
       ["vm", "unknown"], ["vm", "attach"], ["vm", "exec", "dev"],
       ["vm", "list", "extra"], ["vm", "stop", "dev", "--", "oops"],
       ["--discard"], ["-d", "--dry-run"], ["vm", "list", "--name", "dev"],
+      ["--json"], ["vm", "status", "dev", "--json"],
     ]) expect(() => parseCliArgs(args)).toThrow();
+  });
+});
+
+describe("managed VM overview", () => {
+  let dir: string;
+  let previousRoot: string | undefined;
+
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), "vesyx-overview-"));
+    previousRoot = process.env.VESYX_INSTANCE_DIR;
+    process.env.VESYX_INSTANCE_DIR = path.join(dir, "instances");
+  });
+
+  afterEach(async () => {
+    if (previousRoot === undefined) delete process.env.VESYX_INSTANCE_DIR;
+    else process.env.VESYX_INSTANCE_DIR = previousRoot;
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  const record = async (name: string, patch: Partial<InstanceRecord>) => {
+    const r = await reserveInstance({ name, distro: "alpine", workdir: "/proj" });
+    await writeInstance({ ...r, ...patch });
+  };
+
+  it("is empty when no VMs exist", async () => {
+    expect(await collectVmOverview(async () => ({}))).toEqual([]);
+  });
+
+  it("reports live details only for reachable running VMs and never invents metrics", async () => {
+    await record("web", { state: "running", url: "http://127.0.0.1:1", token: "secret" });
+    await record("api", { state: "running", url: "http://127.0.0.1:2", token: "secret" });
+    await record("old", { state: "stopped", stoppedAt: "2026-01-01T00:00:00.000Z" });
+    await record("bad", { state: "failed", error: "boom" });
+    await record("nomount", { state: "running", workdir: undefined, url: "http://127.0.0.1:3", token: "secret" });
+    const queried: string[] = [];
+    const rows = await collectVmOverview(async (r) => {
+      queried.push(r.name);
+      if (r.name === "api") throw new Error("connection refused");
+      if (r.name === "nomount") return { cpus: 1, memoryMiB: 256, mounted: false, changeCount: 0, netMode: "full", enableNet: true, forwards: [] };
+      return {
+        cpus: 2, memoryMiB: 1024, mounted: true, changeCount: 3, netMode: "local", enableNet: true,
+        forwards: [{ hostPort: 8080, guestPort: 80 }],
+      };
+    });
+    expect(queried.sort()).toEqual(["api", "nomount", "web"]);
+    expect(rows.map((r) => `${r.name}:${r.state}`)).toEqual([
+      "api:unreachable", "bad:failed", "nomount:running", "old:stopped", "web:running",
+    ]);
+    const [api, bad, nomount, old, web] = rows;
+    expect(web).toMatchObject({
+      workdir: "/proj", error: null, resources: { cpus: 2, memoryMiB: 1024 },
+      network: { netMode: "local", enableNet: true }, forwards: [{ hostPort: 8080, guestPort: 80 }], pendingChanges: 3,
+    });
+    expect(api).toMatchObject({ resources: null, network: null, forwards: null, pendingChanges: null });
+    expect(api!.error).toMatch(/Supervisor unreachable: connection refused/);
+    expect(bad).toMatchObject({ error: "boom", resources: null, pendingChanges: null });
+    expect(old!.stoppedAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(nomount).toMatchObject({ workdir: null, pendingChanges: null, resources: { cpus: 1 } });
+    expect(JSON.stringify(rows)).not.toContain("secret");
+  });
+
+  it("treats malformed supervisor replies as unknown rather than zero", async () => {
+    await record("odd", { state: "running", url: "http://127.0.0.1:1", token: "t" });
+    const [odd] = await collectVmOverview(async () => ({ cpus: "2", mounted: true, changeCount: -1, forwards: [{ hostPort: 1 }] }));
+    expect(odd).toMatchObject({ state: "running", resources: null, network: null, forwards: null, pendingChanges: null });
   });
 });
 
@@ -99,6 +169,12 @@ describe("managed VM registry and real detached lifecycle", () => {
     expect(status.live.netMode).toBe("none");
     expect(status.token).toBeUndefined();
     expect((await cli("vm", "list")).stdout).toContain("dev\trunning");
+    const [listed] = JSON.parse((await cli("vm", "list", "--json")).stdout);
+    expect(listed).toMatchObject({
+      name: "dev", state: "running", resources: { memoryMiB: 512 },
+      network: { netMode: "none", enableNet: false }, forwards: [], pendingChanges: 0,
+    });
+    expect(JSON.stringify(listed)).not.toContain(record.token!);
     await expect(cli("-d", "--name", "dev", "--no-mount")).rejects.toThrow();
     await expect(cli("vm", "rm", "dev")).rejects.toThrow();
 
