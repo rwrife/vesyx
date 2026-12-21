@@ -253,6 +253,7 @@ vesyx vm start --no-mount             # detached with a generated vm-<id> name
 vesyx --name scratch                  # start managed and attach immediately
 vesyx vm list                         # name, state, distro, mount
 vesyx vm list --json                  # all VMs with resources, network, forwards, pending changes
+vesyx vm ui                           # interactive manager: attach, review, stop (see below)
 vesyx vm status dev                   # JSON: resources, network, forwards, pending changes
 vesyx vm attach dev                   # reconnect; Ctrl+] detaches without stopping
 vesyx vm exec dev -- node --version   # run a separate command; returns its exit code
@@ -286,6 +287,28 @@ networking, cache and `--forward` flags as a normal shell.
 - Records live in `~/.vesyx/instances/<name>/` (override with
   `VESYX_INSTANCE_DIR`), with owner-only permissions. Console replay is kept in
   memory only but may contain secrets shown on screen.
+
+### Interactive manager (`vesyx vm ui`)
+
+`vesyx vm ui` opens a full-screen list of your managed VMs with state, CPU and
+memory limits, network mode, forwarded ports and pending changes. It refreshes
+every 2 seconds. A `-` means Vesyx could not read that value, for example
+because the VM isn't running.
+
+| Key | Action |
+| --- | --- |
+| `↑`/`↓` or `j`/`k`, `Home`/`End` | Move the selection |
+| `Enter` or `a` | Attach to the console (`Ctrl+]` detaches and returns to the list) |
+| `d` | Show the VM's pending changes; press any key to return |
+| `s` | Stop the VM (asks first; refused while changes are pending) |
+| `S` | Stop and **discard** pending changes (asks first, shows the count) |
+| `r` | Refresh now |
+| `q` or `Ctrl+C` | Quit; VMs keep running |
+
+Every stop asks for `y` as a separate keypress, so keys you type ahead or paste
+never confirm one. Actions are available only for running VMs. The manager
+needs an interactive terminal; in scripts or CI, use `vm list --json`,
+`vm attach`, `vm diff` and `vm stop` instead.
 
 ### Scenarios
 

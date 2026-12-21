@@ -8,8 +8,27 @@ import { mergePresetConfigs, resolvePresets } from "../presets/index.js";
 import { resolveVesyxLauncherCommand } from "../setup/install.js";
 import { attachConsole, InstanceConsole } from "./console.js";
 import { collectVmOverview } from "./overview.js";
+import { runVmManager, terminalIo } from "../tui/app.js";
+import { isInteractiveTty } from "../utils/tty.js";
 import { instanceDir, pidAlive, publicInstance, readInstance, reserveInstance, writeInstance, } from "./registry.js";
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Ask a VM to shut down and wait up to 15 s for its supervisor to confirm. Never force-kills. */
+export async function stopInstance(name, discard) {
+    const record = await readInstance(name);
+    if (record.state === "stopped")
+        return;
+    await instanceRequest(record, "shutdown", { discard });
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+        const current = await readInstance(record.name);
+        if (current.state === "stopped")
+            return;
+        if (current.state === "failed")
+            throw new Error(current.error ?? "VM shutdown failed.");
+        await delay(100);
+    }
+    throw new Error("Shutdown requested but not yet confirmed. Check vm status; no process was force-killed.");
+}
 export async function instanceRequest(record, endpoint, body, timeout = 5000) {
     if (record.state !== "running" || !record.url || !record.token) {
         throw new Error(`Instance "${record.name}" is ${record.state}. ${record.error ?? ""}`.trim());
@@ -183,6 +202,24 @@ export async function runInstanceWorker(name) {
 }
 export async function runInstanceCommand(opts) {
     const action = opts.vmAction;
+    if (action === "ui") {
+        if (!isInteractiveTty()) {
+            throw new Error("vm ui needs an interactive terminal. Use vm list --json, vm attach, vm diff and vm stop instead.");
+        }
+        return runVmManager(terminalIo(), {
+            load: () => collectVmOverview((record) => instanceRequest(record, "status")),
+            attach: async (name) => {
+                const record = await readInstance(name);
+                await instanceRequest(record, "status");
+                await attachConsole({ url: record.url, token: record.token });
+            },
+            review: async (name) => {
+                const result = await instanceRequest(await readInstance(name), "diff");
+                return result.diff ? `${result.summary}\n\n${result.diff}` : result.summary;
+            },
+            stop: stopInstance,
+        }, { refreshMs: 2000 });
+    }
     if (action === "start") {
         const record = await startInstance(opts);
         process.stdout.write(`${record.name}\n`);
@@ -230,19 +267,8 @@ export async function runInstanceCommand(opts) {
         return attachConsole({ url: record.url, token: record.token });
     }
     if (action === "stop") {
-        if (record.state === "stopped")
-            return 0;
-        await instanceRequest(record, "shutdown", { discard: opts.discard });
-        const deadline = Date.now() + 15_000;
-        while (Date.now() < deadline) {
-            const current = await readInstance(record.name);
-            if (current.state === "stopped")
-                return 0;
-            if (current.state === "failed")
-                throw new Error(current.error ?? "VM shutdown failed.");
-            await delay(100);
-        }
-        throw new Error("Shutdown requested but not yet confirmed. Check vm status; no process was force-killed.");
+        await stopInstance(record.name, opts.discard);
+        return 0;
     }
     if (action === "exec") {
         const [cmd, ...args] = opts.command;

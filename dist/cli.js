@@ -33,6 +33,7 @@ export const HELP_TEXT = `Usage:
   vesyx mcp [options]                     Run Vesyx MCP server (auto-attaches or standalone)
   vesyx vm start [--name <name>] [options] Start a detached VM (generated name if omitted)
   vesyx vm list [--json]                 List managed instances and states
+  vesyx vm ui                            Interactive VM manager (attach, review, stop)
   vesyx vm status|attach|stop|rm <name>    Inspect, reconnect, stop or remove an instance
   vesyx vm exec <name> -- <command...>    Execute a command inside a running instance
   vesyx vm diff|commit|logs <name>        Review/save mounted changes or replay console output
@@ -374,13 +375,13 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
                 opts.mode = "vm";
                 const action = argv[i + 1];
                 if (action && !action.startsWith("-")) {
-                    if (!["start", "list", "status", "attach", "stop", "rm", "exec", "diff", "commit", "logs"].includes(action)) {
+                    if (!["start", "list", "ui", "status", "attach", "stop", "rm", "exec", "diff", "commit", "logs"].includes(action)) {
                         throw new Error(`Unknown vm action: ${action}`);
                     }
                     opts.vmAction = action;
                     i++;
                 }
-                if (opts.vmAction !== "start" && opts.vmAction !== "list") {
+                if (opts.vmAction !== "start" && opts.vmAction !== "list" && opts.vmAction !== "ui") {
                     const name = argv[++i];
                     if (!name)
                         throw new Error(`Missing instance name for vm ${opts.vmAction}.`);
