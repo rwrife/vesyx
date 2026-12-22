@@ -10,6 +10,7 @@ import { ensureDefaultNotesDir, runNotesAppCli, } from "./apps/notes/index.js";
 import { ensureDefaultExplorerDir, runExplorerAppCli } from "./apps/explorer/index.js";
 import { parseForwardSpec } from "./backend/forward.js";
 import { parseCpuCount, parseMemoryMiB } from "./backend/session.js";
+import { parseRuntimeMs } from "./backend/runtime-budget.js";
 import { startSessionWithPresets, UnkernelBackend, } from "./backend/unkernel.js";
 import { runMcpBridge, runMcpServer } from "./control/mcp.js";
 import { startControlServer } from "./control/server.js";
@@ -65,6 +66,7 @@ Options:
   --distro <name>        Guest Linux distro: alpine (default) | debian
   --cpus <n>             Virtual CPU cores: 1..16 (default: 1; alias: --cores)
   --memory <size>        Guest RAM: 64m..4g, e.g. 512m, 2g, 3072 (default: 2048 MiB; aliases: --mem, --ram)
+  --max-runtime <time>   Stop the guest program after 1s..24h, e.g. 90s, 5m, 1h (exit code 124)
   --mount <path>         Host directory to mount at /work (default: current directory)
   --workdir <path>       Alias for --mount <path>
   --no-mount             Do not mount any host directory (full filesystem isolation)
@@ -330,6 +332,14 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
             opts.memoryMiB = parseMemoryMiB(val);
             continue;
         }
+        if (arg === "--max-runtime" || arg.startsWith("--max-runtime=")) {
+            const val = arg === "--max-runtime" ? argv[++i] : arg.slice("--max-runtime=".length);
+            if (!val) {
+                throw new Error("Missing duration for --max-runtime (e.g. 90s, 5m, 1h).");
+            }
+            opts.maxRuntimeMs = parseRuntimeMs(val);
+            continue;
+        }
         if (arg === "--workdir" ||
             arg.startsWith("--workdir=") ||
             arg === "--mount" ||
@@ -460,6 +470,9 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
     }
     if (opts.discard && !(opts.mode === "vm" && opts.vmAction === "stop")) {
         throw new Error("--discard is only supported by vm stop.");
+    }
+    if (opts.maxRuntimeMs !== undefined && (opts.mode !== "shell" || opts.background || opts.instanceName)) {
+        throw new Error("--max-runtime is supported only for regular shell runs (not -d/--name, vm, serve, mcp, app or network).");
     }
     if (opts.mode === "vm" && opts.vmAction === "exec" && !opts.command?.length) {
         throw new Error("vm exec requires a command after --.");
@@ -928,6 +941,7 @@ export async function runCli(argv, deps = {}) {
             env: Object.keys(opts.env).length > 0 ? opts.env : undefined,
             useCache: opts.useCache,
             rebuildCache: opts.rebuildCache,
+            maxRuntimeMs: opts.maxRuntimeMs,
         });
     }
     catch (err) {
