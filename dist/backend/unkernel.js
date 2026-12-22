@@ -1,5 +1,6 @@
 import { applyPresetsToSession, } from "../presets/index.js";
 import { resolveOrBuildPresetLayer } from "../presets/layer-cache.js";
+import { enforceRuntimeBudget, RUNTIME_GRACE_MS, } from "./runtime-budget.js";
 import { getTerminalSize, isInteractiveTty, wirePtyToHost, wireSubprocessToHost, } from "../utils/tty.js";
 import { resolveNetworkMode, SandboxSession, } from "./session.js";
 /**
@@ -106,6 +107,7 @@ export class UnkernelBackend {
             rebuildCache: options.rebuildCache,
             cacheDir: options.cacheDir,
         });
+        let abandoned;
         try {
             if (options.forwards) {
                 for (const spec of options.forwards) {
@@ -116,12 +118,24 @@ export class UnkernelBackend {
             const interactive = isInteractiveTty();
             const { cols, rows } = getTerminalSize();
             const hasCommand = Boolean(options.command && options.command.length > 0);
+            const budgeted = async (proc, wired) => {
+                if (!options.maxRuntimeMs)
+                    return wired;
+                abandoned = wired.catch(() => 0);
+                const result = await enforceRuntimeBudget(proc, wired, {
+                    budgetMs: options.maxRuntimeMs,
+                    log: (line) => process.stderr.write(`${line}\n`),
+                });
+                if (!result.timedOut)
+                    abandoned = undefined;
+                return result.exitCode;
+            };
             if (hasCommand && !interactive) {
                 const [file, ...args] = options.command;
                 const sub = await session.spawnPipes(file, args, {
                     env: options.env,
                 });
-                return await wireSubprocessToHost(sub);
+                return await budgeted(sub, wireSubprocessToHost(sub));
             }
             const [file, ...args] = hasCommand ? options.command : ["/bin/sh"];
             const pty = await session.spawnPty(file, args, {
@@ -130,10 +144,14 @@ export class UnkernelBackend {
                 term: process.env.TERM || "xterm-256color",
                 env: options.env,
             });
-            return await wirePtyToHost(pty);
+            return await budgeted(pty, wirePtyToHost(pty));
         }
         finally {
             await session.stop();
+            // After a forced timeout, give terminal wiring a moment to restore the host TTY.
+            if (abandoned) {
+                await Promise.race([abandoned, new Promise((resolve) => setTimeout(resolve, RUNTIME_GRACE_MS))]);
+            }
         }
     }
 }

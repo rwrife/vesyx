@@ -131,13 +131,30 @@ becomes vesyx's exit code.
 | `--dry-run` | Summary and full unified diff; never writes |
 | `--auto-discard` | Exit immediately, discard silently |
 
+### Time limit (`--max-runtime`)
+
+`--max-runtime <time>` (1s–24h, e.g. `90s`, `5m`, `1h`; a bare number means
+seconds) caps how long the guest program may run. The clock starts when the
+program starts, so VM boot and preset installation are not counted. When the
+limit is reached, Vesyx:
+
+1. prints `runtime budget of <time> exceeded` and sends the program `SIGTERM`;
+2. sends `SIGKILL` 5 seconds later if it is still running;
+3. stops the VM 5 more seconds later if the program still hasn't exited.
+
+The run then exits with code **124** (like the `timeout` command), whatever the
+program's own exit status. Changes it made before the limit go through the
+normal review behavior in the table above. The limit applies to regular shell
+runs only, not to `-d`/`--name` background VMs, `vm`, `serve`, `mcp`, apps or
+`network`.
+
 ### Scenarios
 
 **Run a test suite offline and propagate the result to CI**
 
 ```sh
-vesyx --no-net --auto-discard -- sh -c "cd /work && ./run-tests.sh"
-echo "tests exited with $?"
+vesyx --no-net --auto-discard --max-runtime 10m -- sh -c "cd /work && ./run-tests.sh"
+echo "tests exited with $?"   # 124 means the 10-minute limit was hit
 ```
 
 **Generate a patch for review without touching the repo**

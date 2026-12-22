@@ -4,6 +4,11 @@ import {
 } from "../presets/index.js";
 import { resolveOrBuildPresetLayer } from "../presets/layer-cache.js";
 import {
+  enforceRuntimeBudget,
+  RUNTIME_GRACE_MS,
+  type BudgetedProcess,
+} from "./runtime-budget.js";
+import {
   getTerminalSize,
   isInteractiveTty,
   wirePtyToHost,
@@ -141,6 +146,7 @@ export class UnkernelBackend implements SandboxBackend {
       cacheDir: options.cacheDir,
     });
 
+    let abandoned: Promise<unknown> | undefined;
     try {
       if (options.forwards) {
         for (const spec of options.forwards) {
@@ -154,13 +160,23 @@ export class UnkernelBackend implements SandboxBackend {
       const interactive = isInteractiveTty();
       const { cols, rows } = getTerminalSize();
       const hasCommand = Boolean(options.command && options.command.length > 0);
+      const budgeted = async (proc: BudgetedProcess, wired: Promise<number>): Promise<number> => {
+        if (!options.maxRuntimeMs) return wired;
+        abandoned = wired.catch(() => 0);
+        const result = await enforceRuntimeBudget(proc, wired, {
+          budgetMs: options.maxRuntimeMs,
+          log: (line) => process.stderr.write(`${line}\n`),
+        });
+        if (!result.timedOut) abandoned = undefined;
+        return result.exitCode;
+      };
 
       if (hasCommand && !interactive) {
         const [file, ...args] = options.command!;
         const sub = await session.spawnPipes(file, args, {
           env: options.env,
         });
-        return await wireSubprocessToHost(sub);
+        return await budgeted(sub, wireSubprocessToHost(sub));
       }
 
       const [file, ...args] = hasCommand ? options.command! : ["/bin/sh"];
@@ -171,9 +187,13 @@ export class UnkernelBackend implements SandboxBackend {
         env: options.env,
       });
 
-      return await wirePtyToHost(pty);
+      return await budgeted(pty, wirePtyToHost(pty));
     } finally {
       await session.stop();
+      // After a forced timeout, give terminal wiring a moment to restore the host TTY.
+      if (abandoned) {
+        await Promise.race([abandoned, new Promise((resolve) => setTimeout(resolve, RUNTIME_GRACE_MS))]);
+      }
     }
   }
 }

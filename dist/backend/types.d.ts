@@ -33,6 +33,11 @@ export interface SandboxOptions {
     rebuildCache?: boolean;
     /** Override the host directory where cached preset layers are stored. */
     cacheDir?: string;
+    /**
+     * Wall-clock budget for the guest program, measured from when it starts (boot and
+     * preset setup are not counted). On expiry: SIGTERM, SIGKILL, then VM stop; exit 124.
+     */
+    maxRuntimeMs?: number;
 }
 export interface SandboxBackend {
     /** Boot the sandbox, run the shell/command, and return the guest exit code. */
