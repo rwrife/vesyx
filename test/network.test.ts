@@ -1,3 +1,4 @@
+import net from "node:net";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runNetworkCli } from "../src/network/cli.js";
@@ -6,6 +7,7 @@ import {
   NetworkConfigError,
   NetworkGroup,
   NetworkPolicy,
+  NetworkStartError,
   parseNetworkConfig,
 } from "../src/network/index.js";
 
@@ -210,6 +212,53 @@ describe("vesyx network CLI", () => {
     expect((await run(["check", webDb, "--from", "web", "--port", "1"])).code).toBe(2);
     expect((await run(["validate", "/nonexistent/x.json"])).code).toBe(2);
   });
+});
+
+describe("network start failures", () => {
+  it("names the service and step, lists stopped VMs and warns about cleanup failures", () => {
+    const err = new NetworkStartError("db", "boot", new Error("out of memory"), ["web"], [
+      { service: "web", error: "kernel hung" },
+    ]);
+    expect(err.message).toBe(
+      'service "db" failed while booting its VM: out of memory. Stopped 1 started VM(s): web. ' +
+        "WARNING: could not cleanly stop web (kernel hung); check for leftover processes.",
+    );
+    expect(new NetworkStartError("a", "command", "boom", [], []).message).toBe(
+      'service "a" failed while starting its command: boom. No VMs were left running.',
+    );
+  });
+
+  it(
+    "stops every started VM and reports which service failed when a publish port is taken",
+    async () => {
+      const blocker = net.createServer();
+      await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+      const busyPort = (blocker.address() as net.AddressInfo).port;
+      try {
+        const cfg = parseNetworkConfig({
+          version: 1,
+          services: {
+            api: { memory: "256m", egress: "none" },
+            web: { memory: "256m", egress: "none", publish: [{ hostPort: busyPort, guestPort: 80 }] },
+          },
+        });
+        const err = await NetworkGroup.start(cfg).then(
+          () => { throw new Error("expected start to fail"); },
+          (e: unknown) => e,
+        );
+        expect(err).toBeInstanceOf(NetworkStartError);
+        const startErr = err as NetworkStartError;
+        expect(startErr.service).toBe("web");
+        expect(startErr.phase).toBe("publish");
+        expect(startErr.startedServices.sort()).toEqual(["api", "web"]);
+        expect(startErr.cleanupFailures).toEqual([]);
+        expect(startErr.message).toMatch(/^service "web" failed while publishing a port: .+\. Stopped 2 started VM\(s\)/);
+      } finally {
+        blocker.close();
+      }
+    },
+    120_000,
+  );
 });
 
 describe("live managed network group", () => {

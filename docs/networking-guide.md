@@ -282,6 +282,22 @@ Edit the manifest, `validate` it, then stop (`Ctrl+C`) and run `up` again. VMs
 are ephemeral, so state outside `mount` is discarded on restart. Policies are
 compiled once at start-up; there is no live reload.
 
+### When start-up fails
+
+If any service fails, `up` stops every VM it already started and exits 1 with
+one line naming the service, the step and the VMs it stopped, for example:
+
+```text
+vesyx network: failed to start: service "web" failed while publishing a port: listen EADDRINUSE: address already in use 127.0.0.1:8080. Stopped 2 started VM(s): api, web.
+```
+
+The step is `booting its VM`, `starting its command` or `publishing a port`.
+If a VM could not be stopped cleanly, the line ends with a `WARNING` naming it.
+Check for leftover `vesyx` processes in that case. SDK callers get the same
+details from `NetworkStartError` (`service`, `phase`, `startedServices`,
+`cleanupFailures`), and `NetworkGroup.stop()` now resolves with any VMs that
+failed to stop.
+
 ### Troubleshooting
 
 | Symptom | Check |

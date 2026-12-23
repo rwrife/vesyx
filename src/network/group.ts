@@ -16,6 +16,43 @@ export interface NetworkGroupOptions {
   onFlow?: (event: FlowEvent) => void;
 }
 
+export type StartPhase = "boot" | "command" | "publish";
+
+export interface StopFailure {
+  service: string;
+  error: string;
+}
+
+/**
+ * Thrown by `NetworkGroup.start` when any service fails. Every VM that had
+ * started is stopped before this is thrown. `startedServices` lists the
+ * services whose VMs had booted, in start order; `cleanupFailures` lists any
+ * that could not be stopped cleanly.
+ */
+export class NetworkStartError extends Error {
+  constructor(
+    readonly service: string,
+    readonly phase: StartPhase,
+    readonly cause: unknown,
+    readonly startedServices: string[],
+    readonly cleanupFailures: StopFailure[],
+  ) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    const step = { boot: "booting its VM", command: "starting its command", publish: "publishing a port" }[phase];
+    let message = `service "${service}" failed while ${step}: ${reason}`;
+    message += startedServices.length
+      ? `. Stopped ${startedServices.length} started VM(s): ${startedServices.join(", ")}.`
+      : ". No VMs were left running.";
+    if (cleanupFailures.length) {
+      message += ` WARNING: could not cleanly stop ${cleanupFailures
+        .map((f) => `${f.service} (${f.error})`)
+        .join(", ")}; check for leftover processes.`;
+    }
+    super(message);
+    this.name = "NetworkStartError";
+  }
+}
+
 export interface RunningService {
   readonly name: string;
   readonly address: string;
@@ -72,10 +109,12 @@ export class NetworkGroup {
     const group = new NetworkGroup(new NetworkPolicy(config));
     const log = options.log ?? (() => {});
     const baseDir = options.baseDir ?? process.cwd();
+    let current: { service: string; phase: StartPhase } | undefined;
     try {
       // Boot every VM first so peers exist before any command runs.
       for (const name of group.policy.serviceNames) {
         const svc = group.policy.service(name);
+        current = { service: name, phase: "boot" };
         log(`starting ${name} (${svc.distro}, ${group.policy.addressOf(name)})`);
         const backend = createManagedBackend({
           policy: group.policy,
@@ -108,6 +147,7 @@ export class NetworkGroup {
         const running = group.services.get(name)!;
         let proc: Subprocess | undefined;
         if (svc.command) {
+          current = { service: name, phase: "command" };
           proc = await running.session.spawnPipes("/bin/sh", ["-c", svc.command], {
             env: svc.env,
           });
@@ -123,6 +163,7 @@ export class NetworkGroup {
         }
         const forwards: PortForward[] = [];
         for (const pub of svc.publish) {
+          current = { service: name, phase: "publish" };
           const fwd = await running.session.forward(pub.hostPort, pub.guestPort);
           forwards.push(fwd);
           log(`published ${name}:${pub.guestPort} at http://127.0.0.1:${fwd.hostPort}`);
@@ -130,8 +171,10 @@ export class NetworkGroup {
         group.services.set(name, { ...running, process: proc, forwards });
       }
     } catch (err) {
-      await group.stop();
-      throw err;
+      const started = [...group.services.keys()];
+      const cleanupFailures = await group.stop();
+      if (!current) throw err;
+      throw new NetworkStartError(current.service, current.phase, err, started, cleanupFailures);
     }
     return group;
   }
@@ -146,12 +189,12 @@ export class NetworkGroup {
     return [...this.services.values()];
   }
 
-  /** Stop every VM (idempotent). */
-  async stop(): Promise<void> {
-    if (this.stopped) return;
+  /** Stop every VM (idempotent). Resolves with the VMs that failed to stop cleanly. */
+  async stop(): Promise<StopFailure[]> {
+    if (this.stopped) return [];
     this.stopped = true;
     const all = [...this.services.values()];
-    await Promise.allSettled(
+    const results = await Promise.allSettled(
       all.map(async (svc) => {
         await svc.process?.close().catch(() => {});
         await svc.session.stop();
@@ -159,5 +202,10 @@ export class NetworkGroup {
     );
     this.services.clear();
     this.vms.clear();
+    return results.flatMap((r, i) =>
+      r.status === "rejected"
+        ? [{ service: all[i]!.name, error: r.reason instanceof Error ? r.reason.message : String(r.reason) }]
+        : [],
+    );
   }
 }
