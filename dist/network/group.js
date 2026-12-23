@@ -4,6 +4,39 @@ import { parseMemoryMiB, SandboxSession } from "../backend/session.js";
 import { OverlayFs } from "../fs/overlay-fs.js";
 import { createManagedBackend } from "./backend.js";
 import { NetworkPolicy } from "./policy.js";
+/**
+ * Thrown by `NetworkGroup.start` when any service fails. Every VM that had
+ * started is stopped before this is thrown. `startedServices` lists the
+ * services whose VMs had booted, in start order; `cleanupFailures` lists any
+ * that could not be stopped cleanly.
+ */
+export class NetworkStartError extends Error {
+    service;
+    phase;
+    cause;
+    startedServices;
+    cleanupFailures;
+    constructor(service, phase, cause, startedServices, cleanupFailures) {
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        const step = { boot: "booting its VM", command: "starting its command", publish: "publishing a port" }[phase];
+        let message = `service "${service}" failed while ${step}: ${reason}`;
+        message += startedServices.length
+            ? `. Stopped ${startedServices.length} started VM(s): ${startedServices.join(", ")}.`
+            : ". No VMs were left running.";
+        if (cleanupFailures.length) {
+            message += ` WARNING: could not cleanly stop ${cleanupFailures
+                .map((f) => `${f.service} (${f.error})`)
+                .join(", ")}; check for leftover processes.`;
+        }
+        super(message);
+        this.service = service;
+        this.phase = phase;
+        this.cause = cause;
+        this.startedServices = startedServices;
+        this.cleanupFailures = cleanupFailures;
+        this.name = "NetworkStartError";
+    }
+}
 async function pipeLines(stream, prefix, log) {
     const decoder = new TextDecoder();
     let buf = "";
@@ -45,10 +78,12 @@ export class NetworkGroup {
         const group = new NetworkGroup(new NetworkPolicy(config));
         const log = options.log ?? (() => { });
         const baseDir = options.baseDir ?? process.cwd();
+        let current;
         try {
             // Boot every VM first so peers exist before any command runs.
             for (const name of group.policy.serviceNames) {
                 const svc = group.policy.service(name);
+                current = { service: name, phase: "boot" };
                 log(`starting ${name} (${svc.distro}, ${group.policy.addressOf(name)})`);
                 const backend = createManagedBackend({
                     policy: group.policy,
@@ -80,6 +115,7 @@ export class NetworkGroup {
                 const running = group.services.get(name);
                 let proc;
                 if (svc.command) {
+                    current = { service: name, phase: "command" };
                     proc = await running.session.spawnPipes("/bin/sh", ["-c", svc.command], {
                         env: svc.env,
                     });
@@ -93,6 +129,7 @@ export class NetworkGroup {
                 }
                 const forwards = [];
                 for (const pub of svc.publish) {
+                    current = { service: name, phase: "publish" };
                     const fwd = await running.session.forward(pub.hostPort, pub.guestPort);
                     forwards.push(fwd);
                     log(`published ${name}:${pub.guestPort} at http://127.0.0.1:${fwd.hostPort}`);
@@ -101,8 +138,11 @@ export class NetworkGroup {
             }
         }
         catch (err) {
-            await group.stop();
-            throw err;
+            const started = [...group.services.keys()];
+            const cleanupFailures = await group.stop();
+            if (!current)
+                throw err;
+            throw new NetworkStartError(current.service, current.phase, err, started, cleanupFailures);
         }
         return group;
     }
@@ -115,18 +155,21 @@ export class NetworkGroup {
     list() {
         return [...this.services.values()];
     }
-    /** Stop every VM (idempotent). */
+    /** Stop every VM (idempotent). Resolves with the VMs that failed to stop cleanly. */
     async stop() {
         if (this.stopped)
-            return;
+            return [];
         this.stopped = true;
         const all = [...this.services.values()];
-        await Promise.allSettled(all.map(async (svc) => {
+        const results = await Promise.allSettled(all.map(async (svc) => {
             await svc.process?.close().catch(() => { });
             await svc.session.stop();
         }));
         this.services.clear();
         this.vms.clear();
+        return results.flatMap((r, i) => r.status === "rejected"
+            ? [{ service: all[i].name, error: r.reason instanceof Error ? r.reason.message : String(r.reason) }]
+            : []);
     }
 }
 //# sourceMappingURL=group.js.map

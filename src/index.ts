@@ -35,6 +35,7 @@ export {
   NetworkConfigError,
   NetworkGroup,
   NetworkPolicy,
+  NetworkStartError,
   parseNetworkConfig,
   SERVICE_SUBNET,
   type AccessPolicy,
@@ -52,6 +53,8 @@ export {
   type PublishSpec,
   type RunningService,
   type ServiceDef,
+  type StartPhase,
+  type StopFailure,
 } from "./network/index.js";
 export {
   startSessionWithPresets,

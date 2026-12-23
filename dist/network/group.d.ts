@@ -12,6 +12,25 @@ export interface NetworkGroupOptions {
     /** Receives every allow/deny decision the data plane makes. */
     onFlow?: (event: FlowEvent) => void;
 }
+export type StartPhase = "boot" | "command" | "publish";
+export interface StopFailure {
+    service: string;
+    error: string;
+}
+/**
+ * Thrown by `NetworkGroup.start` when any service fails. Every VM that had
+ * started is stopped before this is thrown. `startedServices` lists the
+ * services whose VMs had booted, in start order; `cleanupFailures` lists any
+ * that could not be stopped cleanly.
+ */
+export declare class NetworkStartError extends Error {
+    readonly service: string;
+    readonly phase: StartPhase;
+    readonly cause: unknown;
+    readonly startedServices: string[];
+    readonly cleanupFailures: StopFailure[];
+    constructor(service: string, phase: StartPhase, cause: unknown, startedServices: string[], cleanupFailures: StopFailure[]);
+}
 export interface RunningService {
     readonly name: string;
     readonly address: string;
@@ -34,6 +53,6 @@ export declare class NetworkGroup {
     static start(config: NetworkConfig, options?: NetworkGroupOptions): Promise<NetworkGroup>;
     get(name: string): RunningService;
     list(): RunningService[];
-    /** Stop every VM (idempotent). */
-    stop(): Promise<void>;
+    /** Stop every VM (idempotent). Resolves with the VMs that failed to stop cleanly. */
+    stop(): Promise<StopFailure[]>;
 }
