@@ -95,6 +95,42 @@ vesyx --env GITHUB_TOKEN           # forward the host's current value
 Presets forward a small allowlist of API-key variables
 ([section 5](#5-presets-ai-coding-agents-and-toolchains)).
 
+### Secrets (`--secret`)
+
+```sh
+export API_TOKEN=...               # on the host, never on the vesyx command line
+vesyx --secret API_TOKEN -- ./deploy.sh
+```
+
+`--secret NAME` forwards the host variable `NAME` like `--env NAME`, with three
+differences:
+
+- **Name only.** `--secret NAME=VALUE` is rejected, because command-line values
+  are visible to other processes on the host.
+- **Required.** If `NAME` is unset or empty, Vesyx exits before booting. Error
+  messages never include a value.
+- **Redacted from output Vesyx records.** The value is replaced with
+  `[REDACTED:NAME]` in:
+  - the stdout and stderr of non-interactive runs (the usual source of CI logs);
+  - the console replay of background VMs (`vm logs`, and the replay shown when
+    you `vm attach`).
+
+What `--secret` does **not** do:
+
+- It doesn't hide the value from the guest. Every process in the VM can read
+  it, and anything the guest writes to files, `/work` or the network is
+  outside Vesyx's control.
+- Live interactive terminals (a normal shell, or a live `vm attach` session)
+  show output unredacted, so typing stays responsive. `vm exec` and `serve`/
+  `mcp` output is not redacted either.
+- Values shorter than 4 characters are forwarded but not redacted, because
+  replacing them would mangle ordinary output.
+- Redaction matches the exact value only. Encoded or transformed copies
+  (base64, URL-encoded, split across lines) are not caught.
+
+The value is held only in Vesyx's memory. It is never written to instance
+records or project files, and it is gone when the VM stops.
+
 ### Scenarios
 
 **Inspect an untrusted install script without risking your machine**

@@ -1,4 +1,5 @@
 import type { Pty, PtyEnd, Subprocess } from "unkernel";
+import { SecretRedactor, type NamedSecret } from "./redact.js";
 
 export interface TerminalSize {
   cols: number;
@@ -155,9 +156,13 @@ export async function wirePtyToHost(pty: Pty): Promise<number> {
 
 /**
  * Wire a non-PTY guest Subprocess (pipes) to host stdio for non-interactive
- * command execution.
+ * command execution. `secrets` are replaced in stdout and stderr before they
+ * reach the host (typically CI logs).
  */
-export async function wireSubprocessToHost(sub: Subprocess): Promise<number> {
+export async function wireSubprocessToHost(
+  sub: Subprocess,
+  secrets: readonly NamedSecret[] = [],
+): Promise<number> {
   const writer = sub.stdin.getWriter();
   let stdinClosed = false;
 
@@ -210,14 +215,18 @@ export async function wireSubprocessToHost(sub: Subprocess): Promise<number> {
     target: NodeJS.WriteStream,
   ): Promise<void> => {
     const reader = stream.getReader();
+    const redactor = new SecretRedactor(secrets);
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         if (value && value.length > 0) {
-          target.write(value);
+          const safe = redactor.push(value);
+          if (safe.length) target.write(safe);
         }
       }
+      const rest = redactor.flush();
+      if (rest.length) target.write(rest);
     } finally {
       reader.releaseLock();
     }

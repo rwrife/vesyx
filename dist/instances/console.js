@@ -1,5 +1,6 @@
 import http from "node:http";
 import { enterRawMode, exitCodeFromPtyEnd, getTerminalSize, isInteractiveTty } from "../utils/tty.js";
+import { SecretRedactor } from "../utils/redact.js";
 const REPLAY_BYTES = 256 * 1024;
 const MAX_PENDING_BYTES = 1024 * 1024;
 /** Owns and drains the PTY even while no terminal is attached. */
@@ -8,13 +9,23 @@ export class InstanceConsole {
     tail = Buffer.alloc(0);
     client;
     exitCode;
+    redactor;
     ended;
-    constructor(pty) {
+    /**
+     * `secrets` are replaced in the stored replay (vm logs, replay on attach). Live
+     * output to an attached terminal is passed through unchanged so typing stays responsive.
+     */
+    constructor(pty, secrets = []) {
         this.pty = pty;
+        this.redactor = new SecretRedactor(secrets);
         this.ended = this.drain();
     }
     output() {
         return this.tail.toString("utf8");
+    }
+    record(bytes) {
+        if (bytes.length)
+            this.tail = Buffer.concat([this.tail, bytes]).subarray(-REPLAY_BYTES);
     }
     async drain() {
         const reader = this.pty.output.getReader();
@@ -24,7 +35,7 @@ export class InstanceConsole {
                 if (done)
                     break;
                 const chunk = Buffer.from(value);
-                this.tail = Buffer.concat([this.tail, chunk]).subarray(-REPLAY_BYTES);
+                this.record(this.redactor.push(chunk));
                 if (this.client) {
                     if (this.client.writableLength > MAX_PENDING_BYTES)
                         this.client.destroy();
@@ -32,6 +43,7 @@ export class InstanceConsole {
                         this.client.write(chunk);
                 }
             }
+            this.record(this.redactor.flush());
             this.exitCode = exitCodeFromPtyEnd(await this.pty.ended);
             this.client?.end();
             return this.exitCode;

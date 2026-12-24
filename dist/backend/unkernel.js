@@ -121,7 +121,7 @@ export class UnkernelBackend {
                 const sub = await session.spawnPipes(file, args, {
                     env: options.env,
                 });
-                return await wireSubprocessToHost(sub);
+                return await wireSubprocessToHost(sub, options.secrets);
             }
             const [file, ...args] = hasCommand ? options.command : ["/bin/sh"];
             const pty = await session.spawnPty(file, args, {

@@ -1,5 +1,6 @@
 import type { OverlayFs } from "../fs/overlay-fs.js";
 import type { LaunchPreset } from "../presets/index.js";
+import type { NamedSecret } from "../utils/redact.js";
 import type { ForwardSpec } from "./forward.js";
 export type DistroName = "alpine" | "debian";
 /**
@@ -33,6 +34,8 @@ export interface SandboxOptions {
     rebuildCache?: boolean;
     /** Override the host directory where cached preset layers are stored. */
     cacheDir?: string;
+    /** Secret env values to redact from non-interactive stdout/stderr (see --secret). */
+    secrets?: NamedSecret[];
 }
 export interface SandboxBackend {
     /** Boot the sandbox, run the shell/command, and return the guest exit code. */

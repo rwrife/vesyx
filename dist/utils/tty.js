@@ -1,3 +1,4 @@
+import { SecretRedactor } from "./redact.js";
 export function getTerminalSize() {
     return {
         cols: process.stdout.columns || 80,
@@ -144,9 +145,10 @@ export async function wirePtyToHost(pty) {
 }
 /**
  * Wire a non-PTY guest Subprocess (pipes) to host stdio for non-interactive
- * command execution.
+ * command execution. `secrets` are replaced in stdout and stderr before they
+ * reach the host (typically CI logs).
  */
-export async function wireSubprocessToHost(sub) {
+export async function wireSubprocessToHost(sub, secrets = []) {
     const writer = sub.stdin.getWriter();
     let stdinClosed = false;
     const closeStdin = () => {
@@ -193,15 +195,21 @@ export async function wireSubprocessToHost(sub) {
     process.on("SIGTERM", onSigTerm);
     const drainStream = async (stream, target) => {
         const reader = stream.getReader();
+        const redactor = new SecretRedactor(secrets);
         try {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done)
                     break;
                 if (value && value.length > 0) {
-                    target.write(value);
+                    const safe = redactor.push(value);
+                    if (safe.length)
+                        target.write(safe);
                 }
             }
+            const rest = redactor.flush();
+            if (rest.length)
+                target.write(rest);
         }
         finally {
             reader.releaseLock();

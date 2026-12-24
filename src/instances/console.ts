@@ -2,6 +2,7 @@ import http from "node:http";
 import type { Duplex } from "node:stream";
 import type { Pty } from "unkernel";
 import { enterRawMode, exitCodeFromPtyEnd, getTerminalSize, isInteractiveTty } from "../utils/tty.js";
+import { SecretRedactor, type NamedSecret } from "../utils/redact.js";
 
 const REPLAY_BYTES = 256 * 1024;
 const MAX_PENDING_BYTES = 1024 * 1024;
@@ -11,14 +12,27 @@ export class InstanceConsole {
   private tail = Buffer.alloc(0);
   private client?: Duplex;
   private exitCode?: number;
+  private readonly redactor: SecretRedactor;
   readonly ended: Promise<number>;
 
-  constructor(private readonly pty: Pick<Pty, "output" | "ended" | "write" | "resize">) {
+  /**
+   * `secrets` are replaced in the stored replay (vm logs, replay on attach). Live
+   * output to an attached terminal is passed through unchanged so typing stays responsive.
+   */
+  constructor(
+    private readonly pty: Pick<Pty, "output" | "ended" | "write" | "resize">,
+    secrets: readonly NamedSecret[] = [],
+  ) {
+    this.redactor = new SecretRedactor(secrets);
     this.ended = this.drain();
   }
 
   output(): string {
     return this.tail.toString("utf8");
+  }
+
+  private record(bytes: Buffer): void {
+    if (bytes.length) this.tail = Buffer.concat([this.tail, bytes]).subarray(-REPLAY_BYTES);
   }
 
   private async drain(): Promise<number> {
@@ -28,12 +42,13 @@ export class InstanceConsole {
         const { done, value } = await reader.read();
         if (done) break;
         const chunk = Buffer.from(value);
-        this.tail = Buffer.concat([this.tail, chunk]).subarray(-REPLAY_BYTES);
+        this.record(this.redactor.push(chunk));
         if (this.client) {
           if (this.client.writableLength > MAX_PENDING_BYTES) this.client.destroy();
           else this.client.write(chunk);
         }
       }
+      this.record(this.redactor.flush());
       this.exitCode = exitCodeFromPtyEnd(await this.pty.ended);
       this.client?.end();
       return this.exitCode;
