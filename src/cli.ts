@@ -117,6 +117,8 @@ export interface CliOptions {
   rebuildCache: boolean;
   /** Explicit KEY=VAL environment variables to pass into the guest */
   env: Record<string, string>;
+  /** Names of `env` entries passed with --secret; their values are redacted from recorded output. */
+  secretNames: string[];
   dryRun: boolean;
   autoDiscard: boolean;
   workdir: string;
@@ -179,6 +181,8 @@ Options:
   --no-cache             Disable preset layer caching (install freshly in RAM without reading/writing cache)
   --rebuild-cache        Force rebuild cached preset layers for the selected distro (--refresh-cache)
   --env <KEY[=VAL]>      Pass an env var into the guest (omit =VAL to forward from host; repeatable)
+  --secret <NAME>        Forward host env var NAME as a secret: required, and redacted from
+                         recorded output (non-interactive runs, vm logs). Repeatable
   --distro <name>        Guest Linux distro: alpine (default) | debian
   --cpus <n>             Virtual CPU cores: 1..16 (default: 1; alias: --cores)
   --memory <size>        Guest RAM: 64m..4g, e.g. 512m, 2g, 3072 (default: 2048 MiB; aliases: --mem, --ram)
@@ -239,6 +243,7 @@ export function parseCliArgs(
     useCache: true,
     rebuildCache: false,
     env: {},
+    secretNames: [],
     dryRun: false,
     autoDiscard: false,
     workdir: cwd,
@@ -343,6 +348,29 @@ export function parseCliArgs(
         throw new Error("Missing preset name for --preset.");
       }
       opts.presets.push(val);
+      continue;
+    }
+
+    if (arg === "--secret" || arg.startsWith("--secret=")) {
+      const name = arg === "--secret" ? argv[++i] : arg.slice("--secret=".length);
+      if (!name) {
+        throw new Error("Missing variable name for --secret.");
+      }
+      if (name.includes("=")) {
+        throw new Error(
+          `--secret takes a host variable name, not a value (command-line values are visible to other processes). ` +
+            `Export it on the host and pass --secret ${name.slice(0, name.indexOf("=")) || "NAME"}.`,
+        );
+      }
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new Error(`Invalid --secret name ${JSON.stringify(name)}.`);
+      }
+      const value = hostEnv[name];
+      if (value === undefined || value === "") {
+        throw new Error(`Secret ${name} is not set (or is empty) in the host environment.`);
+      }
+      opts.env[name] = value;
+      if (!opts.secretNames.includes(name)) opts.secretNames.push(name);
       continue;
     }
 
@@ -1178,6 +1206,9 @@ export async function runCli(
       env: Object.keys(opts.env).length > 0 ? opts.env : undefined,
       useCache: opts.useCache,
       rebuildCache: opts.rebuildCache,
+      secrets: opts.secretNames.length
+        ? opts.secretNames.map((name) => ({ name, value: opts.env[name]! }))
+        : undefined,
     });
   } catch (err) {
     process.stderr.write(

@@ -130,7 +130,9 @@ export async function runInstanceWorker(name) {
         const pty = await session.spawnPty(file, args, {
             cols: 80, rows: 24, term: process.env.TERM || "xterm-256color", env: opts.env,
         });
-        console = new InstanceConsole(pty);
+        console = new InstanceConsole(pty, (opts.secretNames ?? [])
+            .filter((name) => opts.env[name] !== undefined)
+            .map((name) => ({ name, value: opts.env[name] })));
         // Exiting the console leaves the VM warm for vm exec, diff and commit.
         const consoleDone = console.ended.then(async (consoleExitCode) => {
             await save({ consoleExitCode });

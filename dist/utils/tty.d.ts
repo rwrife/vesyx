@@ -1,4 +1,5 @@
 import type { Pty, PtyEnd, Subprocess } from "unkernel";
+import { type NamedSecret } from "./redact.js";
 export interface TerminalSize {
     cols: number;
     rows: number;
@@ -19,6 +20,7 @@ export declare function exitCodeFromPtyEnd(end: PtyEnd): number;
 export declare function wirePtyToHost(pty: Pty): Promise<number>;
 /**
  * Wire a non-PTY guest Subprocess (pipes) to host stdio for non-interactive
- * command execution.
+ * command execution. `secrets` are replaced in stdout and stderr before they
+ * reach the host (typically CI logs).
  */
-export declare function wireSubprocessToHost(sub: Subprocess): Promise<number>;
+export declare function wireSubprocessToHost(sub: Subprocess, secrets?: readonly NamedSecret[]): Promise<number>;
