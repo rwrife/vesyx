@@ -1,4 +1,5 @@
 import type { SandboxSession } from "../backend/session.js";
+import type { SecretRedactor } from "../utils/redact.js";
 export interface JsonRpcRequest {
     jsonrpc?: string;
     id?: string | number | null;
@@ -133,7 +134,9 @@ export declare const MCP_TOOLS: ({
         required?: undefined;
     };
 })[];
-export declare function handleMcpMessage(session: SandboxSession, req: JsonRpcRequest): Promise<JsonRpcResponse | null>;
+export declare function handleMcpMessage(session: SandboxSession, req: JsonRpcRequest, options?: {
+    redactor?: SecretRedactor;
+}): Promise<JsonRpcResponse | null>;
 /**
  * Run a zero-dependency MCP (Model Context Protocol) JSON-RPC 2.0 server over
  * stdio backed directly by a local SandboxSession.

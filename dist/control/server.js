@@ -3,6 +3,7 @@ import http from "node:http";
 import { commitOverlay, ConflictError, SecurityError } from "../fs/commit.js";
 import { formatChangesDiff, formatSummary, isBinaryBuffer } from "../fs/diff.js";
 import { pickHostFolder } from "../utils/dialog.js";
+import { SecretRedactor } from "../utils/redact.js";
 import { handleMcpMessage } from "./mcp.js";
 import { clearActiveSession, writeActiveSession } from "./session-file.js";
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -60,6 +61,7 @@ function sendJson(res, status, payload) {
 export async function startControlServer(options) {
     const { session, guestPort, onShutdownRequested } = options;
     const token = crypto.randomBytes(24).toString("hex");
+    const redactor = new SecretRedactor(options.outputSecrets ?? []);
     const sseClients = new Set();
     const broadcastEvent = (eventName, data) => {
         const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -299,7 +301,11 @@ export async function startControlServer(options) {
                         });
                         return;
                     }
-                    sendJson(res, 200, result);
+                    sendJson(res, 200, {
+                        ...result,
+                        stdout: redactor.redactText(result.stdout),
+                        stderr: redactor.redactText(result.stderr),
+                    });
                     return;
                 }
                 if (method === "POST" && urlObj.pathname === "/__vesyx/pick-folder") {
@@ -380,7 +386,7 @@ export async function startControlServer(options) {
                     if (Array.isArray(payload)) {
                         const responses = [];
                         for (const item of payload) {
-                            const r = await handleMcpMessage(session, item);
+                            const r = await handleMcpMessage(session, item, { redactor });
                             if (r)
                                 responses.push(r);
                         }
@@ -392,7 +398,7 @@ export async function startControlServer(options) {
                         sendJson(res, 200, responses);
                         return;
                     }
-                    const response = await handleMcpMessage(session, payload);
+                    const response = await handleMcpMessage(session, payload, { redactor });
                     if (!response) {
                         res.writeHead(202, { "Cache-Control": "no-store" });
                         res.end();

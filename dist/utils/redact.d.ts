@@ -19,6 +19,8 @@ export declare class SecretRedactor {
     get active(): boolean;
     push(chunk: Uint8Array): Buffer;
     flush(): Buffer;
+    /** Redact a complete string. Secrets are whole UTF-8 sequences, so the result stays valid text. */
+    redactText(text: string): string;
     /** Redact a complete buffer (no state carried between calls). */
     redactAll(data: Uint8Array): Buffer;
     /**

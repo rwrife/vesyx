@@ -113,7 +113,9 @@ differences:
   `[REDACTED:NAME]` in:
   - the stdout and stderr of non-interactive runs (the usual source of CI logs);
   - the console replay of background VMs (`vm logs`, and the replay shown when
-    you `vm attach`).
+    you `vm attach`);
+  - output of commands run in a background VM with `vm exec`, the desktop UI's
+    command runner, or the agent `sandbox_exec` tool on that VM.
 
 What `--secret` does **not** do:
 
@@ -121,8 +123,9 @@ What `--secret` does **not** do:
   it, and anything the guest writes to files, `/work` or the network is
   outside Vesyx's control.
 - Live interactive terminals (a normal shell, or a live `vm attach` session)
-  show output unredacted, so typing stays responsive. `vm exec` and `serve`/
-  `mcp` output is not redacted either.
+  show output unredacted, so typing stays responsive. File contents read
+  through the agent tools or `vm diff`, and `serve`/`mcp` sessions started
+  without a background VM, are not redacted either.
 - Values shorter than 4 characters are forwarded but not redacted, because
   replacing them would mangle ordinary output.
 - Redaction matches the exact value only. Encoded or transformed copies
