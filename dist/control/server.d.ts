@@ -1,5 +1,6 @@
 import type { Duplex } from "node:stream";
 import type { SandboxSession } from "../backend/session.js";
+import { type NamedSecret } from "../utils/redact.js";
 export interface ControlServerOptions {
     session: SandboxSession;
     /** Host port to bind on 127.0.0.1 (0 = ephemeral OS-assigned port) */
@@ -18,6 +19,8 @@ export interface ControlServerOptions {
     beforeShutdown?: (discard: boolean) => Promise<void>;
     /** Runtime environment inherited by commands in a managed instance. */
     execEnv?: Record<string, string>;
+    /** Secret values to hide from command output returned by exec and the MCP sandbox_exec tool. */
+    outputSecrets?: NamedSecret[];
     /** Persistent console owned by a managed VM supervisor. */
     console?: {
         connect(socket: Duplex, head: Buffer): void;

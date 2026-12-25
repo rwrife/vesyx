@@ -5,6 +5,7 @@ import { commitOverlay, ConflictError, SecurityError } from "../fs/commit.js";
 import { formatChangesDiff, formatSummary } from "../fs/diff.js";
 import type { OverlayFs } from "../fs/overlay-fs.js";
 import { getAncestors, normalizeGuestPath } from "../utils/paths.js";
+import type { SecretRedactor } from "../utils/redact.js";
 import { readActiveSession } from "./session-file.js";
 
 export interface JsonRpcRequest {
@@ -200,7 +201,9 @@ async function writeFileToOverlay(
 export async function handleMcpMessage(
   session: SandboxSession,
   req: JsonRpcRequest,
+  options: { redactor?: SecretRedactor } = {},
 ): Promise<JsonRpcResponse | null> {
+  const redact = (text: string) => options.redactor?.redactText(text) ?? text;
   // JSON-RPC notifications have no id and require no response
   if (req.id === undefined) {
     return null;
@@ -262,8 +265,8 @@ export async function handleMcpMessage(
                 text: JSON.stringify(
                   {
                     exitCode: res.exitCode,
-                    stdout: res.stdout,
-                    stderr: res.stderr,
+                    stdout: redact(res.stdout),
+                    stderr: redact(res.stderr),
                   },
                   null,
                   2,

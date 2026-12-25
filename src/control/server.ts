@@ -5,6 +5,7 @@ import type { SandboxSession } from "../backend/session.js";
 import { commitOverlay, ConflictError, SecurityError } from "../fs/commit.js";
 import { formatChangesDiff, formatSummary, isBinaryBuffer } from "../fs/diff.js";
 import { pickHostFolder } from "../utils/dialog.js";
+import { type NamedSecret, SecretRedactor } from "../utils/redact.js";
 import { handleMcpMessage, type JsonRpcRequest } from "./mcp.js";
 import { clearActiveSession, writeActiveSession } from "./session-file.js";
 
@@ -26,6 +27,8 @@ export interface ControlServerOptions {
   beforeShutdown?: (discard: boolean) => Promise<void>;
   /** Runtime environment inherited by commands in a managed instance. */
   execEnv?: Record<string, string>;
+  /** Secret values to hide from command output returned by exec and the MCP sandbox_exec tool. */
+  outputSecrets?: NamedSecret[];
   /** Persistent console owned by a managed VM supervisor. */
   console?: {
     connect(socket: Duplex, head: Buffer): void;
@@ -108,6 +111,7 @@ export async function startControlServer(
 ): Promise<ControlServer> {
   const { session, guestPort, onShutdownRequested } = options;
   const token = crypto.randomBytes(24).toString("hex");
+  const redactor = new SecretRedactor(options.outputSecrets ?? []);
   const sseClients = new Set<http.ServerResponse>();
 
   const broadcastEvent = (eventName: string, data: unknown): void => {
@@ -371,7 +375,11 @@ export async function startControlServer(
             });
             return;
           }
-          sendJson(res, 200, result);
+          sendJson(res, 200, {
+            ...result,
+            stdout: redactor.redactText(result.stdout),
+            stderr: redactor.redactText(result.stderr),
+          });
           return;
         }
 
@@ -461,7 +469,7 @@ export async function startControlServer(
           if (Array.isArray(payload)) {
             const responses = [];
             for (const item of payload) {
-              const r = await handleMcpMessage(session, item as JsonRpcRequest);
+              const r = await handleMcpMessage(session, item as JsonRpcRequest, { redactor });
               if (r) responses.push(r);
             }
             if (responses.length === 0) {
@@ -476,6 +484,7 @@ export async function startControlServer(
           const response = await handleMcpMessage(
             session,
             payload as JsonRpcRequest,
+            { redactor },
           );
           if (!response) {
             res.writeHead(202, { "Cache-Control": "no-store" });

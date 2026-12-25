@@ -190,6 +190,31 @@ describe("managed VM registry and real detached lifecycle", () => {
     await cli("vm", "rm", "dev");
   }, 120_000);
 
+  it("hides --secret values from vm exec and the agent exec tool", async () => {
+    const value = "managed-secret-VALUE-42";
+    const cliWithSecret = (...args: string[]) => exec(process.execPath, [cliPath, ...args], {
+      env: { ...process.env, MANAGED_TEST_SECRET: value }, timeout: 90_000,
+    });
+    await cliWithSecret("-d", "--name", "sec", "--memory", "512m", "--net", "none", "--no-mount", "--secret", "MANAGED_TEST_SECRET");
+    const out = await cli("vm", "exec", "sec", "--", "/bin/sh", "-c",
+      `echo "out=$MANAGED_TEST_SECRET"; echo "err=$MANAGED_TEST_SECRET" >&2; [ "$MANAGED_TEST_SECRET" = "${value}" ] && echo guest-saw-real-value`);
+    expect(out.stdout).toContain("out=[REDACTED:MANAGED_TEST_SECRET]");
+    expect(out.stdout).toContain("guest-saw-real-value");
+    expect(out.stderr).toContain("err=[REDACTED:MANAGED_TEST_SECRET]");
+    expect(out.stdout + out.stderr).not.toContain(value);
+
+    const record = await readInstance("sec");
+    const res = await fetch(`${record.url}/__vesyx/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${record.token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "sandbox_exec", arguments: { command: `echo leaked=${value}` } } }),
+    });
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).toContain("leaked=[REDACTED:MANAGED_TEST_SECRET]");
+    expect(text).not.toContain(value);
+  }, 120_000);
+
   it("reports startup errors and stops a partially booted supervisor", async () => {
     const occupied = http.createServer();
     await new Promise<void>((resolve) => occupied.listen(0, "127.0.0.1", resolve));

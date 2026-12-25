@@ -165,7 +165,8 @@ async function writeFileToOverlay(overlay, rawPath, content) {
     }
     return bytes.byteLength;
 }
-export async function handleMcpMessage(session, req) {
+export async function handleMcpMessage(session, req, options = {}) {
+    const redact = (text) => options.redactor?.redactText(text) ?? text;
     // JSON-RPC notifications have no id and require no response
     if (req.id === undefined) {
         return null;
@@ -216,8 +217,8 @@ export async function handleMcpMessage(session, req) {
                                 type: "text",
                                 text: JSON.stringify({
                                     exitCode: res.exitCode,
-                                    stdout: res.stdout,
-                                    stderr: res.stderr,
+                                    stdout: redact(res.stdout),
+                                    stderr: redact(res.stderr),
                                 }, null, 2),
                             },
                         ],

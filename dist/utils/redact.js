@@ -35,6 +35,10 @@ export class SecretRedactor {
         this.pending = Buffer.alloc(0);
         return out;
     }
+    /** Redact a complete string. Secrets are whole UTF-8 sequences, so the result stays valid text. */
+    redactText(text) {
+        return this.active ? this.redactAll(Buffer.from(text)).toString("utf8") : text;
+    }
     /** Redact a complete buffer (no state carried between calls). */
     redactAll(data) {
         if (!this.active)
