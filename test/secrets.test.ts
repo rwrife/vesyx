@@ -1,8 +1,12 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnkernelBackend } from "../src/backend/unkernel.js";
 import { parseCliArgs } from "../src/cli.js";
 import { InstanceConsole } from "../src/instances/console.js";
 import { MIN_REDACTED_SECRET_LENGTH, SecretRedactor } from "../src/utils/redact.js";
+import { parseSecretFile } from "../src/utils/secret-file.js";
 
 const SECRET = "s3cr3t-T0KEN-value";
 const stream = (r: SecretRedactor, chunks: string[]) =>
@@ -81,6 +85,59 @@ describe("--secret", () => {
       expect(error?.message).toMatch(message);
       expect(error?.message).not.toContain(SECRET);
       expect(error?.message).not.toContain("inline-value");
+    }
+  });
+});
+
+describe("--secret-file", () => {
+  it("parses a minimal dotenv format literally", () => {
+    const text = [
+      "\uFEFF# comment",
+      "",
+      "API_TOKEN=abc#not-a-comment",
+      "export DB_PASSWORD=\"value with spaces\"\r",
+      "  SIGNING_KEY = 'no $expansion or \\escapes'  ",
+    ].join("\n");
+    expect(parseSecretFile(text, "f")).toEqual([
+      { name: "API_TOKEN", value: "abc#not-a-comment" },
+      { name: "DB_PASSWORD", value: "value with spaces" },
+      { name: "SIGNING_KEY", value: "no $expansion or \\escapes" },
+    ]);
+  });
+
+  it("rejects bad lines by file and line number without echoing content", () => {
+    const cases: Array<[string, RegExp]> = [
+      [`# ok\n${SECRET}`, /^f:2: expected NAME=VALUE\.$/],
+      [`bad-name=${SECRET}`, /^f:1: invalid variable name\.$/],
+      [`A=${SECRET}\nA=${SECRET}`, /^f:2: A is defined more than once\.$/],
+      ["EMPTY=\nX=''", /^f:1: EMPTY is empty\.$/],
+      [`Q="${SECRET}`, /^f:1: Q has an unterminated quote/],
+    ];
+    for (const [text, message] of cases) {
+      let error: Error | undefined;
+      try { parseSecretFile(text, "f"); } catch (err) { error = err as Error; }
+      expect(error?.message).toMatch(message);
+      expect(error?.message).not.toContain(SECRET);
+    }
+  });
+
+  it("loads a file relative to cwd and marks every entry as a secret", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vesyx-secret-file-"));
+    try {
+      fs.writeFileSync(path.join(dir, "deploy.secrets"), `API_TOKEN=${SECRET}\nOTHER=from-file\n`);
+      const opts = parseCliArgs(
+        ["--secret-file", "deploy.secrets", "--secret=OTHER"],
+        dir,
+        { OTHER: "from-host" },
+      );
+      expect(opts.env).toMatchObject({ API_TOKEN: SECRET, OTHER: "from-host" });
+      expect(opts.secretNames).toEqual(["API_TOKEN", "OTHER"]);
+      expect(() => parseCliArgs(["--secret-file=missing.secrets"], dir, {})).toThrow(
+        `Cannot read secret file ${path.join(dir, "missing.secrets")} (ENOENT).`,
+      );
+      expect(() => parseCliArgs(["--secret-file"], dir, {})).toThrow("Missing path for --secret-file.");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

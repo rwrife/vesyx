@@ -61,6 +61,7 @@ import {
   uninstallNotesDesktopApp,
   uninstallExplorerDesktopApp,
 } from "./setup/install.js";
+import { readSecretFile } from "./utils/secret-file.js";
 
 export type CliMode =
   | "shell"
@@ -183,6 +184,7 @@ Options:
   --env <KEY[=VAL]>      Pass an env var into the guest (omit =VAL to forward from host; repeatable)
   --secret <NAME>        Forward host env var NAME as a secret: required, and redacted from
                          recorded output (non-interactive runs, vm logs). Repeatable
+  --secret-file <path>   Load NAME=VALUE secrets from a file; each is handled like --secret
   --distro <name>        Guest Linux distro: alpine (default) | debian
   --cpus <n>             Virtual CPU cores: 1..16 (default: 1; alias: --cores)
   --memory <size>        Guest RAM: 64m..4g, e.g. 512m, 2g, 3072 (default: 2048 MiB; aliases: --mem, --ram)
@@ -371,6 +373,18 @@ export function parseCliArgs(
       }
       opts.env[name] = value;
       if (!opts.secretNames.includes(name)) opts.secretNames.push(name);
+      continue;
+    }
+
+    if (arg === "--secret-file" || arg.startsWith("--secret-file=")) {
+      const file = arg === "--secret-file" ? argv[++i] : arg.slice("--secret-file=".length);
+      if (!file) {
+        throw new Error("Missing path for --secret-file.");
+      }
+      for (const { name, value } of readSecretFile(file, cwd)) {
+        opts.env[name] = value;
+        if (!opts.secretNames.includes(name)) opts.secretNames.push(name);
+      }
       continue;
     }
 
