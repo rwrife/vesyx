@@ -131,6 +131,36 @@ What `--secret` does **not** do:
 The value is held only in Vesyx's memory. It is never written to instance
 records or project files, and it is gone when the VM stops.
 
+#### Loading secrets from a file (`--secret-file`)
+
+```sh
+vesyx --secret-file ~/.config/myapp/deploy.secrets -- ./deploy.sh
+```
+
+Every entry in the file is handled exactly like `--secret NAME`: forwarded into
+the VM and redacted from the same outputs. The format is a minimal dotenv:
+
+```sh
+# comments and blank lines are ignored
+API_TOKEN=abc123...
+export DB_PASSWORD="value with spaces"
+SIGNING_KEY='taken literally: no $expansion or \escapes'
+```
+
+- One `NAME=VALUE` per line; an optional `export ` prefix is allowed.
+- Matching single or double quotes around a value are removed. Nothing inside
+  is expanded or unescaped, and multi-line values are not supported.
+- An unquoted `#` is part of the value, not a comment.
+- An empty value, a duplicate name, an invalid name or a malformed line stops
+  Vesyx before it boots. The error gives the file and line number, never the
+  line's content.
+- Relative paths are resolved from the current directory. The option is
+  repeatable; a later file or `--secret` wins for the same name.
+
+Keep secret files **outside the folder you mount** at `/work`: anything in the
+mount is readable by the guest as a file and could be committed by accident.
+On macOS and Linux, restrict the file to your user (`chmod 600`).
+
 ### Scenarios
 
 **Inspect an untrusted install script without risking your machine**

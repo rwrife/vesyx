@@ -24,6 +24,7 @@ import { runNetworkCli } from "./network/cli.js";
 import { formatPresetsList, mergePresetConfigs, resolvePresets, } from "./presets/index.js";
 import { clearLayerCache, defaultLayerCacheDir, formatBytes, formatLayerCacheList, listCachedLayers, } from "./presets/layer-cache.js";
 import { installNotesDesktopApp, installExplorerDesktopApp, runPlatformSetup, uninstallNotesDesktopApp, uninstallExplorerDesktopApp, } from "./setup/install.js";
+import { readSecretFile } from "./utils/secret-file.js";
 export const HELP_TEXT = `Usage:
   vesyx [options] [-- <command...>]
   vesyx setup [options]                   Optional: pre-cache Linux image for offline use
@@ -64,6 +65,7 @@ Options:
   --env <KEY[=VAL]>      Pass an env var into the guest (omit =VAL to forward from host; repeatable)
   --secret <NAME>        Forward host env var NAME as a secret: required, and redacted from
                          recorded output (non-interactive runs, vm logs). Repeatable
+  --secret-file <path>   Load NAME=VALUE secrets from a file; each is handled like --secret
   --distro <name>        Guest Linux distro: alpine (default) | debian
   --cpus <n>             Virtual CPU cores: 1..16 (default: 1; alias: --cores)
   --memory <size>        Guest RAM: 64m..4g, e.g. 512m, 2g, 3072 (default: 2048 MiB; aliases: --mem, --ram)
@@ -231,6 +233,18 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
             opts.env[name] = value;
             if (!opts.secretNames.includes(name))
                 opts.secretNames.push(name);
+            continue;
+        }
+        if (arg === "--secret-file" || arg.startsWith("--secret-file=")) {
+            const file = arg === "--secret-file" ? argv[++i] : arg.slice("--secret-file=".length);
+            if (!file) {
+                throw new Error("Missing path for --secret-file.");
+            }
+            for (const { name, value } of readSecretFile(file, cwd)) {
+                opts.env[name] = value;
+                if (!opts.secretNames.includes(name))
+                    opts.secretNames.push(name);
+            }
             continue;
         }
         if (arg === "--env" || arg.startsWith("--env=") || arg === "-e") {
