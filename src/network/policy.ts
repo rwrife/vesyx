@@ -378,6 +378,9 @@ export class NetworkPolicy {
       lines.push(
         `  egress:   ${svc.egress}${svc.hostServices.length ? `, host tcp/${portList(svc.hostServices)}` : ""}`,
       );
+      if (svc.secrets.length) {
+        lines.push(`  secrets:  ${svc.secrets.join(", ")} (from host env)`);
+      }
       if (svc.publish.length) {
         lines.push(
           `  publish:  ${svc.publish.map((p) => `127.0.0.1:${p.hostPort || "auto"} -> ${p.guestPort}`).join(", ")}`,

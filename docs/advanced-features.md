@@ -131,6 +131,9 @@ What `--secret` does **not** do:
 The value is held only in Vesyx's memory. It is never written to instance
 records or project files, and it is gone when the VM stops.
 
+Multi-VM networks list secrets per service in the manifest instead; see
+[Secrets in the networking guide](networking-guide.md#secrets).
+
 ### Scenarios
 
 **Inspect an untrusted install script without risking your machine**

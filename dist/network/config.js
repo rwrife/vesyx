@@ -180,6 +180,7 @@ function parseService(name, v, networkNames) {
         "cpus",
         "memory",
         "env",
+        "secrets",
         "egress",
         "hostServices",
         "publish",
@@ -239,6 +240,23 @@ function parseService(name, v, networkNames) {
             env[k] = val;
         }
     }
+    let secrets = [];
+    if (v.secrets !== undefined) {
+        if (!Array.isArray(v.secrets)) {
+            fail(`${path}.secrets`, "expected an array of host variable names");
+        }
+        secrets = v.secrets.map((s, i) => {
+            if (typeof s !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s)) {
+                fail(`${path}.secrets[${i}]`, "expected a host variable name (values never go in the manifest)");
+            }
+            if (s in env)
+                fail(`${path}.secrets[${i}]`, `${s} is also set in env`);
+            return s;
+        });
+        if (new Set(secrets).size !== secrets.length) {
+            fail(`${path}.secrets`, "duplicate secret name");
+        }
+    }
     const egress = v.egress ?? "full";
     if (egress !== "full" && egress !== "internet" && egress !== "none") {
         fail(`${path}.egress`, 'expected "full", "internet" or "none"');
@@ -275,6 +293,7 @@ function parseService(name, v, networkNames) {
         ...(v.cpus !== undefined ? { cpus: v.cpus } : {}),
         ...(v.memory !== undefined ? { memory: v.memory } : {}),
         env,
+        secrets,
         egress,
         hostServices,
         publish,

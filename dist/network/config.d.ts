@@ -57,6 +57,8 @@ export interface ServiceDef {
     cpus?: number;
     memory?: string | number;
     env: Record<string, string>;
+    /** Host env var names forwarded at `network up` and redacted from `[svc]` output. */
+    secrets: string[];
     egress: EgressMode;
     /** Host loopback TCP ports this service may reach via host.vesyx.internal / 10.0.2.2. */
     hostServices: number[];

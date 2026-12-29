@@ -178,7 +178,8 @@ are rejected, so typos fail loudly.
 | `distro` | `"alpine"` | `"alpine"` or `"debian"` |
 | `networks` | `[]` | Networks this VM joins |
 | `command` | none | Shell command (string, or argv array) started after boot. Output is prefixed `[name]` |
-| `env` | `{}` | Environment for `command` and `--shell` |
+| `env` | `{}` | Environment for `command` and `--shell`. Stored in the manifest, so never put secrets here |
+| `secrets` | `[]` | Host environment variable **names** (e.g. `["DB_PASSWORD"]`) forwarded into `command` and `--shell` at `network up`. See [Secrets](#secrets) |
 | `mount` | none | Host directory mounted copy-on-write at `/work` (changes are discarded). Relative to the manifest |
 | `cpus`, `memory` | runtime default | VM resources (`memory`: `512`, `"512m"`, `"1g"`, max 4 GiB) |
 | `egress` | `"full"` | Ceiling for non-peer traffic: `"full"` (anything), `"internet"` (public IPv4 only: no RFC 1918, loopback, link-local/metadata, CGNAT, multicast), `"none"` |
@@ -189,6 +190,34 @@ are rejected, so typos fail loudly.
 
 Names are lowercase letters, digits and `-`. `host`, `gateway`, `dns` and
 `vesyx` are reserved.
+
+### Secrets
+
+```json
+"services": {
+  "api": { "command": "./serve", "secrets": ["DB_PASSWORD", "API_TOKEN"] }
+}
+```
+
+```sh
+export DB_PASSWORD=... API_TOKEN=...
+vesyx network up vesyx.network.json
+```
+
+`secrets` lists host environment variable names; values never go in the
+manifest, so it can be committed. At `network up`:
+
+- Every listed variable must be set and non-empty on the host. Otherwise
+  nothing boots, and the error names the service and variable, never a value.
+- Each service gets only its own secrets. A name can't appear in both `env` and
+  `secrets`.
+- The value is replaced with `[REDACTED:NAME]` in that service's `[name]`
+  output lines.
+- `--shell` gets the secrets too, but its live terminal is not redacted.
+
+The same limits as the [`--secret` flag](advanced-features.md#secrets---secret)
+apply: the guest can read the value, values under 4 characters aren't
+redacted, and only exact copies are caught.
 
 ### How a connection is decided
 
