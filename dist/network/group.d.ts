@@ -1,8 +1,9 @@
 import { type Subprocess } from "unkernel";
 import { SandboxSession } from "../backend/session.js";
 import type { PortForward } from "../backend/forward.js";
+import { type NamedSecret } from "../utils/redact.js";
 import { type FlowEvent } from "./backend.js";
-import type { NetworkConfig } from "./config.js";
+import type { NetworkConfig, ServiceDef } from "./config.js";
 import { NetworkPolicy } from "./policy.js";
 export interface NetworkGroupOptions {
     /** Base directory for relative `mount` paths. Default process.cwd(). */
@@ -11,7 +12,14 @@ export interface NetworkGroupOptions {
     log?: (line: string) => void;
     /** Receives every allow/deny decision the data plane makes. */
     onFlow?: (event: FlowEvent) => void;
+    /** Where service `secrets` are read from. Default process.env. */
+    hostEnv?: Record<string, string | undefined>;
 }
+/**
+ * Look up a service's `secrets` in the host environment. Throws (naming the
+ * variable, never a value) when one is unset or empty.
+ */
+export declare function resolveServiceSecrets(name: string, svc: ServiceDef, hostEnv?: Record<string, string | undefined>): NamedSecret[];
 export interface RunningService {
     readonly name: string;
     readonly address: string;

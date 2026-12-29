@@ -2,7 +2,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { getTerminalSize, wirePtyToHost } from "../utils/tty.js";
 import { parseNetworkConfig, NetworkConfigError } from "./config.js";
-import { NetworkGroup } from "./group.js";
+import { NetworkGroup, resolveServiceSecrets } from "./group.js";
 import { NetworkPolicy, type Decision } from "./policy.js";
 
 export const DEFAULT_NETWORK_FILE = "vesyx.network.json";
@@ -235,11 +235,13 @@ export async function runNetworkCli(argv: string[]): Promise<number> {
     log(`opening shell in ${args.shell} (exit to stop the group)`);
     try {
       const { cols, rows } = getTerminalSize();
+      const shellSvc = policy.service(args.shell);
+      const shellSecrets = resolveServiceSecrets(args.shell, shellSvc);
       const pty = await group.get(args.shell).session.spawnPty("/bin/sh", [], {
         cols,
         rows,
         term: process.env.TERM || "xterm-256color",
-        env: policy.service(args.shell).env,
+        env: { ...shellSvc.env, ...Object.fromEntries(shellSecrets.map((s) => [s.name, s.value])) },
       });
       return await wirePtyToHost(pty);
     } finally {

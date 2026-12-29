@@ -59,6 +59,8 @@ export interface ServiceDef {
   cpus?: number;
   memory?: string | number;
   env: Record<string, string>;
+  /** Host env var names forwarded at `network up` and redacted from `[svc]` output. */
+  secrets: string[];
   egress: EgressMode;
   /** Host loopback TCP ports this service may reach via host.vesyx.internal / 10.0.2.2. */
   hostServices: number[];
@@ -282,6 +284,7 @@ function parseService(
     "cpus",
     "memory",
     "env",
+    "secrets",
     "egress",
     "hostServices",
     "publish",
@@ -358,6 +361,26 @@ function parseService(
     }
   }
 
+  let secrets: string[] = [];
+  if (v.secrets !== undefined) {
+    if (!Array.isArray(v.secrets)) {
+      fail(`${path}.secrets`, "expected an array of host variable names");
+    }
+    secrets = v.secrets.map((s, i) => {
+      if (typeof s !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s)) {
+        fail(
+          `${path}.secrets[${i}]`,
+          "expected a host variable name (values never go in the manifest)",
+        );
+      }
+      if (s in env) fail(`${path}.secrets[${i}]`, `${s} is also set in env`);
+      return s;
+    });
+    if (new Set(secrets).size !== secrets.length) {
+      fail(`${path}.secrets`, "duplicate secret name");
+    }
+  }
+
   const egress = v.egress ?? "full";
   if (egress !== "full" && egress !== "internet" && egress !== "none") {
     fail(`${path}.egress`, 'expected "full", "internet" or "none"');
@@ -399,6 +422,7 @@ function parseService(
     ...(v.cpus !== undefined ? { cpus: v.cpus as number } : {}),
     ...(v.memory !== undefined ? { memory: v.memory as string | number } : {}),
     env,
+    secrets,
     egress,
     hostServices,
     publish,

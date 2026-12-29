@@ -76,6 +76,10 @@ describe("network manifest parsing", () => {
       },
       /unknown service "ghost"/,
     ],
+    [{ version: 1, services: { a: { secrets: "TOKEN" } } }, /secrets: expected an array/],
+    [{ version: 1, services: { a: { secrets: ["TOKEN=abc"] } } }, /values never go in the manifest/],
+    [{ version: 1, services: { a: { secrets: ["T", "T"] } } }, /duplicate secret name/],
+    [{ version: 1, services: { a: { env: { T: "x" }, secrets: ["T"] } } }, /T is also set in env/],
   ])("rejects invalid manifest %#", (input, msg) => {
     expect(() => parseNetworkConfig(input)).toThrow(NetworkConfigError);
     expect(() => parseNetworkConfig(input)).toThrow(msg);
@@ -213,6 +217,55 @@ describe("vesyx network CLI", () => {
 });
 
 describe("live managed network group", () => {
+  it(
+    "forwards per-service secrets from the host and redacts them from service output",
+    async () => {
+      const secret = "n3tw0rk-s3cret-value";
+      const cfg = parseNetworkConfig({
+        version: 1,
+        services: {
+          api: {
+            memory: "256m",
+            secrets: ["API_TOKEN"],
+            command:
+              'echo "token=$API_TOKEN"; echo "err=$API_TOKEN" >&2; printf "%s" "$API_TOKEN" > /tmp/seen',
+          },
+          other: { memory: "256m", command: 'echo "other=[${API_TOKEN:-unset}]"' },
+        },
+      });
+      expect(new NetworkPolicy(cfg).describe()).toContain("secrets:  API_TOKEN (from host env)");
+
+      await expect(NetworkGroup.start(cfg, { hostEnv: {} })).rejects.toThrow(
+        'service "api" needs secret API_TOKEN, which is not set (or is empty) in the host environment.',
+      );
+
+      const lines: string[] = [];
+      const group = await NetworkGroup.start(cfg, {
+        hostEnv: { API_TOKEN: secret },
+        log: (l) => lines.push(l),
+      });
+      try {
+        const api = group.get("api").session;
+        let seen = "";
+        for (let i = 0; i < 100 && !seen; i++) {
+          seen = (await api.exec("/bin/sh", ["-c", "cat /tmp/seen 2>/dev/null"])).stdout;
+          if (!seen) await new Promise((r) => setTimeout(r, 50));
+        }
+        expect(seen).toBe(secret);
+        for (let i = 0; i < 100 && lines.filter((l) => /token=|err=|other=/.test(l)).length < 3; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        expect(lines).toContain("[api] token=[REDACTED:API_TOKEN]");
+        expect(lines).toContain("[api] err=[REDACTED:API_TOKEN]");
+        expect(lines).toContain("[other] other=[unset]");
+        expect(lines.join("\n")).not.toContain(secret);
+      } finally {
+        await group.stop();
+      }
+    },
+    120_000,
+  );
+
   it(
     "publishes web to the host, lets only web reach db, and isolates others",
     async () => {
