@@ -75,11 +75,12 @@ export function resolveNetworkMode(options) {
  *            while blocking all external IPs and external DNS queries
  * - "full":  directBackend() (full internet access via host sockets)
  */
-export function createNetDevice(mode) {
+/** `wrap` optionally wraps the backend that carries guest traffic (e.g. a byte budget). */
+export function createNetDevice(mode, wrap = (b) => b) {
     if (mode === "none")
         return undefined;
     if (mode === "full")
-        return directBackend();
+        return wrap(directBackend());
     // mode === "local": host machine loopback only, zero internet/LAN access
     const inner = directBackend();
     const gated = policyBackend(inner, ({ host }) => host === "127.0.0.1", {
@@ -102,7 +103,7 @@ export function createNetDevice(mode) {
         close: () => gated.close(),
     };
     return new NetStack({
-        backend: localBackend,
+        backend: wrap(localBackend),
         hostLoopback: true,
     });
 }

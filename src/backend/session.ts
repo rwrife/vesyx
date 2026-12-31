@@ -163,11 +163,13 @@ export function resolveNetworkMode(options: {
  *            while blocking all external IPs and external DNS queries
  * - "full":  directBackend() (full internet access via host sockets)
  */
+/** `wrap` optionally wraps the backend that carries guest traffic (e.g. a byte budget). */
 export function createNetDevice(
   mode: NetworkMode,
+  wrap: (backend: NetBackend) => NetBackend = (b) => b,
 ): NetDevice | NetBackend | undefined {
   if (mode === "none") return undefined;
-  if (mode === "full") return directBackend();
+  if (mode === "full") return wrap(directBackend());
 
   // mode === "local": host machine loopback only, zero internet/LAN access
   const inner = directBackend();
@@ -197,7 +199,7 @@ export function createNetDevice(
   };
 
   return new NetStack({
-    backend: localBackend,
+    backend: wrap(localBackend),
     hostLoopback: true,
   });
 }

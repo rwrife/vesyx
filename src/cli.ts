@@ -61,6 +61,7 @@ import {
   uninstallNotesDesktopApp,
   uninstallExplorerDesktopApp,
 } from "./setup/install.js";
+import { parseByteSize } from "./utils/size.js";
 
 export type CliMode =
   | "shell"
@@ -101,6 +102,8 @@ export interface CliOptions {
   cpus?: number;
   /** Fixed guest RAM in MiB (64..4096, default 2048) */
   memoryMiB?: number;
+  /** --max-net: hard cap on the VM's combined network payload bytes. */
+  maxNetBytes?: number;
   /** Network mode: "full" (default, wide open) | "local" (host loopback only) | "none" (no network) */
   netMode: NetworkMode;
   /** True when --net/--no-net was passed (the wide-open default warning is suppressed). */
@@ -188,6 +191,9 @@ Options:
   --net[=<mode>]         Networking mode: full (default, wide open) | local (host 10.0.2.2 only) | none
                          Bare "--net" is shorthand for "--net=full"; pass --net to hide the warning
   --no-net               Shorthand for --net=none (no network interface at all)
+  --max-net <size>       Cap the VM's total network data sent + received, e.g. 500k, 100m, 2g.
+                         At the cap, connections close and further network access is blocked
+                         (shell runs only; not with --net=none or managed VMs)
   --forward <host:guest> Forward 127.0.0.1:<host> to guest:<guest> over vsock (repeatable)
   --port <port>          Host port for apps or "serve" (notes: 4321, explorer: 4322)
   --desktop              Use ~/Documents/Vesyx Notes or Vesyx Explorer if no --mount
@@ -489,6 +495,15 @@ export function parseCliArgs(
       continue;
     }
 
+    if (arg === "--max-net" || arg.startsWith("--max-net=")) {
+      const val = arg === "--max-net" ? argv[++i] : arg.slice("--max-net=".length);
+      if (!val) {
+        throw new Error("Missing size argument for --max-net (e.g. 500k, 100m, 2g).");
+      }
+      opts.maxNetBytes = parseByteSize(val, "--max-net");
+      continue;
+    }
+
     if (
       arg === "--workdir" ||
       arg.startsWith("--workdir=") ||
@@ -636,6 +651,14 @@ export function parseCliArgs(
   if ((opts.background || opts.instanceName || (opts.mode === "vm" && opts.vmAction === "start")) &&
       (opts.autoDiscard || opts.dryRun)) {
     throw new Error("Managed VMs use vm diff/commit/stop --discard, not --dry-run or --auto-discard.");
+  }
+  if (opts.maxNetBytes !== undefined) {
+    if (opts.mode !== "shell" || opts.background || opts.instanceName) {
+      throw new Error("--max-net is currently supported only for shell runs (not managed VMs, apps, serve or mcp).");
+    }
+    if (opts.netMode === "none") {
+      throw new Error("--max-net has no effect with --net=none (the VM has no network).");
+    }
   }
 
   // Validate and apply preset defaults (explicit --distro always wins; the
@@ -1178,6 +1201,7 @@ export async function runCli(
       env: Object.keys(opts.env).length > 0 ? opts.env : undefined,
       useCache: opts.useCache,
       rebuildCache: opts.rebuildCache,
+      ...(opts.maxNetBytes !== undefined ? { maxNetBytes: opts.maxNetBytes } : {}),
     });
   } catch (err) {
     process.stderr.write(

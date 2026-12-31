@@ -33,6 +33,8 @@ export interface SandboxOptions {
     rebuildCache?: boolean;
     /** Override the host directory where cached preset layers are stored. */
     cacheDir?: string;
+    /** Hard cap on the VM's combined network payload bytes (see net-budget.ts). Ignored with netMode "none". */
+    maxNetBytes?: number;
 }
 export interface SandboxBackend {
     /** Boot the sandbox, run the shell/command, and return the guest exit code. */
