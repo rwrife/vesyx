@@ -75,6 +75,36 @@ Full networking without an explicit `--net` prints a warning. Silence it with
 `--net` or `VESYX_NO_NET_WARNING=1`. Demo apps and SDK sessions default to
 offline instead. For per-VM allowlists, see [section 8](#8-multi-vm-private-networks).
 
+#### Network data limit (`--max-net`)
+
+```sh
+vesyx --max-net 100m -- ./install-deps.sh     # sizes: 500k, 100m, 1.5g (binary units)
+vesyx --net=local --max-net 10m -- ./test.sh
+```
+
+`--max-net` caps the total network data the VM sends **plus** receives. It is a
+hard cap: the chunk that would go over is dropped, so the total never exceeds
+the limit. When it is reached:
+
+- Vesyx prints one line on stderr:
+  `vesyx: network budget of 100.0 MiB reached (… sent, … received); open connections were closed and further network access is blocked.`
+- Every open connection is closed, and new connections, UDP and DNS lookups
+  are refused for the rest of the run.
+- The command keeps running. Its own exit code is returned, so a tool that
+  handles network errors may still exit `0`; check stderr for the message if
+  you need to tell the two apart.
+
+What it counts and what it doesn't:
+
+- Counted: TCP data and UDP datagrams in both directions, including preset
+  installs that run in this VM.
+- Not counted: TCP/IP packet overhead, DNS answers Vesyx gives the guest, and
+  traffic of a preset layer build (that runs in a separate build VM before the
+  run starts).
+- Supported for shell runs only. It is rejected with `--net=none`, with
+  background VMs (`--name`, `-d`, `vm start`), and with apps, `serve` and `mcp`.
+  Multi-VM networks don't have it yet.
+
 ### Distro, CPU and memory
 
 ```sh

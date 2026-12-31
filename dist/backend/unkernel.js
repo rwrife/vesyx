@@ -1,7 +1,8 @@
 import { applyPresetsToSession, } from "../presets/index.js";
-import { resolveOrBuildPresetLayer } from "../presets/layer-cache.js";
+import { formatBytes, resolveOrBuildPresetLayer } from "../presets/layer-cache.js";
 import { getTerminalSize, isInteractiveTty, wirePtyToHost, wireSubprocessToHost, } from "../utils/tty.js";
-import { resolveNetworkMode, SandboxSession, } from "./session.js";
+import { budgetBackend } from "./net-budget.js";
+import { createNetDevice, resolveNetworkMode, SandboxSession, } from "./session.js";
 /**
  * Only allow non-secret build-configuration variables into cached layer builds
  * so user API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, etc.) are
@@ -93,10 +94,21 @@ export async function startSessionWithPresets(options) {
 }
 export class UnkernelBackend {
     async run(options) {
+        const netMode = resolveNetworkMode(options);
+        const netDevice = options.maxNetBytes !== undefined && netMode !== "none"
+            ? createNetDevice(netMode, (inner) => budgetBackend(inner, {
+                maxBytes: options.maxNetBytes,
+                onExceeded: ({ sentBytes, receivedBytes }) => {
+                    process.stderr.write(`\r\nvesyx: network budget of ${formatBytes(options.maxNetBytes)} reached ` +
+                        `(${formatBytes(sentBytes)} sent, ${formatBytes(receivedBytes)} received); ` +
+                        `open connections were closed and further network access is blocked.\r\n`);
+                },
+            }))
+            : undefined;
         const session = await startSessionWithPresets({
             distro: options.distro,
-            netMode: options.netMode,
-            enableNet: options.enableNet,
+            netMode,
+            ...(netDevice ? { netDevice } : {}),
             cpus: options.cpus,
             memoryMiB: options.memoryMiB,
             fs: options.fs,

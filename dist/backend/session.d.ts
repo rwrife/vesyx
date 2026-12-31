@@ -63,7 +63,8 @@ export declare function resolveNetworkMode(options: {
  *            while blocking all external IPs and external DNS queries
  * - "full":  directBackend() (full internet access via host sockets)
  */
-export declare function createNetDevice(mode: NetworkMode): NetDevice | NetBackend | undefined;
+/** `wrap` optionally wraps the backend that carries guest traffic (e.g. a byte budget). */
+export declare function createNetDevice(mode: NetworkMode, wrap?: (backend: NetBackend) => NetBackend): NetDevice | NetBackend | undefined;
 export declare function resolveKernelSource(): KernelSource | undefined;
 /**
  * Extract the bundled sparse ext4 (`kwdata`) template from `unkernel.wasm`.

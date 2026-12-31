@@ -24,6 +24,7 @@ import { runNetworkCli } from "./network/cli.js";
 import { formatPresetsList, mergePresetConfigs, resolvePresets, } from "./presets/index.js";
 import { clearLayerCache, defaultLayerCacheDir, formatBytes, formatLayerCacheList, listCachedLayers, } from "./presets/layer-cache.js";
 import { installNotesDesktopApp, installExplorerDesktopApp, runPlatformSetup, uninstallNotesDesktopApp, uninstallExplorerDesktopApp, } from "./setup/install.js";
+import { parseByteSize } from "./utils/size.js";
 export const HELP_TEXT = `Usage:
   vesyx [options] [-- <command...>]
   vesyx setup [options]                   Optional: pre-cache Linux image for offline use
@@ -71,6 +72,9 @@ Options:
   --net[=<mode>]         Networking mode: full (default, wide open) | local (host 10.0.2.2 only) | none
                          Bare "--net" is shorthand for "--net=full"; pass --net to hide the warning
   --no-net               Shorthand for --net=none (no network interface at all)
+  --max-net <size>       Cap the VM's total network data sent + received, e.g. 500k, 100m, 2g.
+                         At the cap, connections close and further network access is blocked
+                         (shell runs only; not with --net=none or managed VMs)
   --forward <host:guest> Forward 127.0.0.1:<host> to guest:<guest> over vsock (repeatable)
   --port <port>          Host port for apps or "serve" (notes: 4321, explorer: 4322)
   --desktop              Use ~/Documents/Vesyx Notes or Vesyx Explorer if no --mount
@@ -330,6 +334,14 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
             opts.memoryMiB = parseMemoryMiB(val);
             continue;
         }
+        if (arg === "--max-net" || arg.startsWith("--max-net=")) {
+            const val = arg === "--max-net" ? argv[++i] : arg.slice("--max-net=".length);
+            if (!val) {
+                throw new Error("Missing size argument for --max-net (e.g. 500k, 100m, 2g).");
+            }
+            opts.maxNetBytes = parseByteSize(val, "--max-net");
+            continue;
+        }
         if (arg === "--workdir" ||
             arg.startsWith("--workdir=") ||
             arg === "--mount" ||
@@ -470,6 +482,14 @@ export function parseCliArgs(argv, cwd = process.cwd(), hostEnv = process.env) {
     if ((opts.background || opts.instanceName || (opts.mode === "vm" && opts.vmAction === "start")) &&
         (opts.autoDiscard || opts.dryRun)) {
         throw new Error("Managed VMs use vm diff/commit/stop --discard, not --dry-run or --auto-discard.");
+    }
+    if (opts.maxNetBytes !== undefined) {
+        if (opts.mode !== "shell" || opts.background || opts.instanceName) {
+            throw new Error("--max-net is currently supported only for shell runs (not managed VMs, apps, serve or mcp).");
+        }
+        if (opts.netMode === "none") {
+            throw new Error("--max-net has no effect with --net=none (the VM has no network).");
+        }
     }
     // Validate and apply preset defaults (explicit --distro always wins; the
     // network default is already wide open, so presets never change it)
@@ -928,6 +948,7 @@ export async function runCli(argv, deps = {}) {
             env: Object.keys(opts.env).length > 0 ? opts.env : undefined,
             useCache: opts.useCache,
             rebuildCache: opts.rebuildCache,
+            ...(opts.maxNetBytes !== undefined ? { maxNetBytes: opts.maxNetBytes } : {}),
         });
     }
     catch (err) {
